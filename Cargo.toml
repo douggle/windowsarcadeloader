@@ -9,6 +9,8 @@ members = [
     "crates/payload-globalvr",
     "crates/payload-namcoes3",
     "crates/payload-namcoes3x",
+    "crates/mkdx-card",
+    "crates/mkdx-card-server",
     "crates/payload-tsunami",
     "crates/payload-rawthrills",
     "crates/payload-ringedge",
@@ -25,6 +27,8 @@ members = [
     "crates/loader",
     "crates/easrv",
     "crates/namcoes3srv",
+    "crates/json",
+    "crates/idacd",
     "crates/pokken-text",
     "crates/jojo-text",
 ]

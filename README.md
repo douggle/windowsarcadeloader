@@ -4,7 +4,18 @@ Runs Windows-based arcade games (Taito Type X / X2, NESiCAxLive, Global VR, Namc
 on Linux with Wine: a Linux launcher (inputs, Wine prefix and runner) and per-system payload DLLs
 emulating each cabinet's I/O, dongle and network services in the game process.
 
-* Build: `./build.sh` (`dist/arcade-launcher`, `dist/payloads/*.dll`)
+* Build: `./build.sh` (`dist/arcade-launcher`, `dist/payloads/*.dll`, `dist/windows/arcade-launcher.exe`)
+* Windows: `dist/windows/arcade-launcher.exe` is the launcher built for Windows x64, running the games
+  there natively (no Wine). Keep `SDL3.dll` beside it: the build downloads SDL3's mingw development
+  package (release 3.4.18) into `target/sdl3-mingw`, and a newer SDL3.dll of the same major version
+  works instead. It runs the same profiles and payloads (`--root` where `systemprofiles/` and
+  `dist/payloads` are, the game files gathered in `%LOCALAPPDATA%\WindowsArcadeLoader\wal\<system>\<game>`,
+  `WAL_NATIVE_ROOT` to change it). Linux-only parts are skipped with a message: gamescope and
+  `--headless`, `background` programs, evdev lightguns, wheels' force feedback and touch panels,
+  SquashFS dumps, and the Wine prefix's winetricks verbs, drive letters and registry files
+* Cabinet links: [LINK-PLAY.md](LINK-PLAY.md) (two Initial D Arcade Stage 8 Infinity cabinets, this
+  launcher and a mixed Windows/TeknoParrot pair), the configurations in `docs/link/` (ID8 Infinity,
+  and Initial D THE ARCADE Season 5's store network), one file per machine
 * Run: `dist/arcade-launcher run <dump>/<gameid>.windowsloader`
 * Frontend: `dist/arcade-launcher` without a game opens the GUI: every game, its controls mapped
   per device (keyboard, gamepad, wheel) into `userprofiles/`, its dump folder, launch. Esc (any
@@ -23,7 +34,8 @@ emulating each cabinet's I/O, dongle and network services in the game process.
 * Regression test: `tools/regression.py` (see its header), then `tools/gamelist.py` to refresh
   the list below
 * Documentation: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) (implementation),
-  [DESIGN.md](DESIGN.md) (research notes)
+  [DESIGN.md](DESIGN.md) (research notes), [docs/idac-server.md](docs/idac-server.md) (Initial D
+  THE ARCADE's game server as a standalone program: the cards on one machine, shared)
 
 ## Games (305)
 

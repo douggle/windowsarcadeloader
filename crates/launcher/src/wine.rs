@@ -177,6 +177,22 @@ impl Wine {
         self.env.push((key.into(), value.into()));
     }
 
+    /// The run directory of a game: links to its files and the payloads, launched from there.
+    pub fn run_dir(&self, system: &str, game: &str) -> PathBuf {
+        self.prefix.join("drive_c/wal").join(system).join(game)
+    }
+
+    /// Waits for the wine session to end (the prefix's registry written to disk).
+    pub fn finish(&self) -> Result<()> {
+        self.wineserver("-w")?;
+        Ok(())
+    }
+
+    /// Ends the wine session of the game (whatever it left running).
+    pub fn stop(&self) {
+        let _ = self.wineserver("-k");
+    }
+
     /// Maps cabinet data drives to persistent folders of this game's dump.
     pub fn map_game_drives(&self, drives: &std::collections::BTreeMap<String, PathBuf>, game_root: &Path) -> Result<()> {
         for (letter, directory) in drives {

@@ -170,10 +170,10 @@ pub fn parse_joy_source(name: &str) -> Option<Source> {
     Some(Source { key: RawKey::JoyHat(i), range: Range::Digital(mask) })
 }
 
-/// Keyboard source names: evdev key names (`KEY_Z`).
+/// Keyboard source names: evdev key names (`KEY_Z`), on both platforms (`platform::key_code`).
 pub fn parse_key_source(name: &str) -> Option<Source> {
-    let code: evdev::KeyCode = name.to_ascii_uppercase().parse().ok()?;
-    Some(Source { key: RawKey::Key(code.code()), range: Range::Digital(1) })
+    let code = crate::platform::key_code(name)?;
+    Some(Source { key: RawKey::Key(code), range: Range::Digital(1) })
 }
 
 /// Gun and mouse source names: `x`, `y` (position), `offscreen`, `wheel_up`, `wheel_down`,
@@ -490,7 +490,10 @@ mod tests {
         let mut dev = DeviceState::new(0, compile(&table, parse_gun_source).unwrap());
         dev.raw.insert(RawKey::GunAxis(0), -32768);
         dev.raw.insert(RawKey::GunAxis(1), 12345);
+        #[cfg(unix)]
         dev.raw.insert(RawKey::Key(evdev::KeyCode::BTN_LEFT.code()), 1);
+        #[cfg(not(unix))]
+        dev.raw.insert(RawKey::Key(0), 1);
         dev.raw.insert(RawKey::GunOffscreen, 1);
         let c = dev.contribution(8000);
         assert_eq!(c.axis(Axis::LeftX), -32768);

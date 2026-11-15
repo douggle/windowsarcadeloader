@@ -4,7 +4,7 @@
 //! CPUs for the rest). ARTEMiS ranks each player's best time (`time_trial_db.py`); here over the
 //! players in `Y:\idac\`.
 
-use wal_payload_common::json::Json;
+use crate::Json;
 
 use super::store::{self, val};
 use super::{Ctx, STORE_NAME, ok};

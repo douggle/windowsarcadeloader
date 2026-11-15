@@ -68,12 +68,20 @@ fn merge(from: &Path, to: &Path) -> Result<()> {
 
 pub fn build(run_dir: &Path, game_dir: &Path, hide: &[String], payloads: &[(&Path, &str)]) -> Result<()> {
     fs::create_dir_all(run_dir).with_context(|| format!("creating {}", run_dir.display()))?;
-    // previous links, the game files may have changed
+    // previous links, the game files may have changed (Windows' hard links and junctions are
+    // not symlinks: the last launch's names are kept in LINKED)
+    let previous: BTreeSet<String> = fs::read_to_string(run_dir.join(LINKED))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
     for entry in fs::read_dir(run_dir)?.flatten() {
-        if entry.file_type()?.is_symlink() {
-            fs::remove_file(entry.path())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if fs::symlink_metadata(entry.path()).is_ok_and(|m| crate::platform::is_link(&m)) || previous.contains(&name) {
+            crate::platform::remove(&entry.path())?;
         }
     }
+    let mut linked: BTreeSet<String> = BTreeSet::new();
     let excluded = |name: &str| {
         hide.iter().any(|h| h.eq_ignore_ascii_case(name)) || payloads.iter().any(|(_, n)| n.eq_ignore_ascii_case(name))
     };
@@ -90,8 +98,15 @@ pub fn build(run_dir: &Path, game_dir: &Path, hide: &[String], payloads: &[(&Pat
             eprintln!("rundir: keeping {} created by the game", dst.display());
             continue;
         }
-        std::os::unix::fs::symlink(entry.path(), &dst).with_context(|| format!("linking {}", dst.display()))?;
+        if entry.file_type()?.is_dir() {
+            crate::platform::link_dir(&entry.path(), &dst)?;
+        } else {
+            crate::platform::link_file(&entry.path(), &dst)?;
+        }
+        linked.insert(name_str.into_owned());
     }
+    fs::write(run_dir.join(LINKED), linked.iter().map(|n| format!("{n}\n")).collect::<String>())
+        .with_context(|| format!("writing {}", run_dir.join(LINKED).display()))?;
     for (src, name) in payloads {
         let dst = run_dir.join(name);
         let _ = fs::remove_file(&dst);
@@ -124,6 +139,9 @@ pub fn build_tree(run_dir: &Path, game_dir: &Path, hide: &[String], real: &[Path
 /// Files installed by the previous build (payloads, profile files), one path per line.
 const INSTALLED: &str = ".wal-installed";
 
+/// Names linked in the directory by the previous launch, one per line.
+const LINKED: &str = ".wal-links";
+
 /// Removes what the previous build installed and this one does not (a profile file dropped
 /// from the profile would otherwise stay, kept as a file of the game), then the real folders
 /// no longer needed that hold nothing of the game's (links only): they become links again.
@@ -149,11 +167,15 @@ fn remove_stale(run_dir: &Path, installed: &BTreeSet<PathBuf>, dirs: &BTreeSet<P
     Ok(())
 }
 
-/// The folder holds links and folders of links only.
+/// The folder holds links and folders of links only (the launcher's own bookkeeping aside).
 fn links_only(dir: &Path) -> Result<bool> {
     for entry in fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name();
+        if name == LINKED || name == INSTALLED {
+            continue;
+        }
         let kind = entry.file_type()?;
-        if !kind.is_symlink() && !(kind.is_dir() && links_only(&entry.path())?) {
+        if !crate::platform::is_link(&entry.metadata()?) && !(kind.is_dir() && links_only(&entry.path())?) {
             return Ok(false);
         }
     }
@@ -171,8 +193,8 @@ fn level(run_dir: &Path, game_dir: &Path, rel: &Path, hide: &[String], dirs: &BT
         .collect();
     let dst = run_dir.join(rel);
     // a real directory replaces a link left by a previous layout
-    if fs::symlink_metadata(&dst).is_ok_and(|m| m.file_type().is_symlink()) {
-        fs::remove_file(&dst)?;
+    if fs::symlink_metadata(&dst).is_ok_and(|m| crate::platform::is_link(&m)) {
+        crate::platform::remove(&dst)?;
     }
     build(&dst, &game_dir.join(rel), &level_hide, &here)?;
     for child in children {

@@ -320,7 +320,15 @@ impl Profile {
         };
         let mut profile = Profile::load_id(&dump.id, &root, extra)?;
         let exe = dump.root.join(&dump.exe);
-        profile.exe = format!("Z:{}", exe.display()).replace('/', "\\");
+        // a Wine drive letter on Linux; the game's own path on Windows
+        #[cfg(unix)]
+        {
+            profile.exe = format!("Z:{}", exe.display()).replace('/', "\\");
+        }
+        #[cfg(windows)]
+        {
+            profile.exe = exe.display().to_string();
+        }
         profile.exe_depth = dump.exe.components().count() - 1;
         Ok(profile)
     }

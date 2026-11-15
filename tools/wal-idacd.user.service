@@ -1,0 +1,14 @@
+[Unit]
+Description=Initial D THE ARCADE game server (wal-idacd): the players' Aime cards
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# the cards: ~/wal-idac/<aime id>.json
+ExecStart=%h/bin/wal-idacd --bind 0.0.0.0:31080 --players %h/wal-idac --api 40.160.55.11:31080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -9,3 +9,6 @@ __pycache__/
 /tools/regression/results
 /tools/regression/roms-index.json
 /saves
+
+# card profiles saved by mkdx-card-server
+data/mkdx-cards/

@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 wal-protocol = { path = "../protocol" }
 wal-payload-common = { path = "../payload-common" }
+wal-mkdx-card = { path = "../mkdx-card" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",

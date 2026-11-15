@@ -1,10 +1,15 @@
 # Initial D ARCADE STAGE Zero Ver.2 (Sega, Nu 1.1, 2018; game id SDDF, version 2.30): 64-bit
 # Direct3D 11, 1920x1080. Version 1.30's profile (initial-d-arcade-stage-zero.yaml) with Ver.2's
-# dump layout (package\ at the dump root) and its amdaemon. One player: a wheel, gas and brake pedals, a 6-speed H shifter, the cabinet's
+# amdaemon. One player: a wheel, gas and brake pedals, a 6-speed H shifter, the cabinet's
 # up/down/left/right, start and view change buttons, an Aime card reader.
 # amdaemon.exe (the cabinet's system service) is started first, then the game
-# (package\InitialD0_DX11_Nu.exe), both with the ALLS payload (segatools' idzhook): on the Nu,
+# (InitialD0_DX11_Nu.exe), both with the ALLS payload (segatools' idzhook): on the Nu,
 # amdaemon reads the JVS I/O board through the AMEX board (WAL_ALLS_JVS).
+#
+# The dump keeps everything at its root: amdaemon.exe, InitialD0_DX11_Nu.exe, the configuration
+# files and data\. That is the V-M's release's layout, and the one this profile is written for.
+# In a package\ layout the .windowsloader names package\InitialD0_DX11_Nu.exe and the configuration
+# below still goes beside amdaemon.exe, where the amdaemon command line's -c looks for it.
 # Override values in userprofiles/seganu/initial-d-arcade-stage-zero-ver-2.yaml.
 system: alls
 name: Initial D ARCADE STAGE Zero Ver.2
@@ -24,9 +29,11 @@ background:
 background_wait_ms: 5000
 
 # merged last by amdaemon: its video setup off (the launcher sets the screen), the network
-# address from DHCP, the LAN install off (cabinet 1 is the store's install server)
+# address from DHCP, the LAN install off (cabinet 1 is the store's install server). At the dump
+# root, beside amdaemon.exe, where the amdaemon command line's -c finds it (no package\\ folder
+# in this layout)
 files:
-  package/config_wal.json: systemprofiles/alls/files/initial-d-arcade-stage-zero/config_wal.json
+  config_wal.json: systemprofiles/alls/files/initial-d-arcade-stage-zero/config_wal.json
 
 # The cabinet's drives: E: the AMFS (the image information, the system backup amdaemon keeps),
 # Y: the game's data (its logs, backup; the AMEX board's EEPROM and SRAM; the players' data,

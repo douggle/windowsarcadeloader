@@ -35,10 +35,56 @@ static GETADDRINFO: AtomicUsize = AtomicUsize::new(0);
 static WSA_IOCTL: AtomicUsize = AtomicUsize::new(0);
 
 /// The cabinet's network (bananatools' MKDX setup): the boot local network check wants an
-/// interface address 192.168.112.11-20 and an adapter with a gateway.
-const CABINET_IP: [u8; 4] = [192, 168, 112, 11];
-const CABINET_MASK: [u8; 4] = [255, 255, 255, 0];
-const CABINET_GATEWAY: [u8; 4] = [192, 168, 112, 1];
+/// interface address 192.168.112.11-20 and an adapter with a gateway. `WAL_NAMCOES3_CABINET_IP`,
+/// `WAL_NAMCOES3_CABINET_MASK` and `WAL_NAMCOES3_CABINET_GATEWAY` move it, so several instances
+/// can share one virtual network — each with an address of its own on the same subnet.
+pub(crate) fn cabinet_config() -> ([u8; 4], [u8; 4], [u8; 4]) {
+    static NET: std::sync::OnceLock<([u8; 4], [u8; 4], [u8; 4])> = std::sync::OnceLock::new();
+    *NET.get_or_init(|| {
+        let ip = addr("WAL_NAMCOES3_CABINET_IP").unwrap_or([192, 168, 112, 11]);
+        let mask = addr("WAL_NAMCOES3_CABINET_MASK").unwrap_or([255, 255, 255, 0]);
+        // a cabinet without a gateway of its own sits on the IP's subnet, at x.y.z.1
+        let gateway = addr("WAL_NAMCOES3_CABINET_GATEWAY").unwrap_or([ip[0], ip[1], ip[2], 1]);
+        wal_payload_common::log!("netlog: cabinet network {}/{} gateway {}", dotted(ip), dotted(mask), dotted(gateway));
+        (ip, mask, gateway)
+    })
+}
+
+/// `name` as a dotted IPv4 address; an unusable value is logged and left to the default.
+fn addr(name: &str) -> Option<[u8; 4]> {
+    let text = std::env::var(name).ok()?;
+    let text = text.trim();
+    match parse_ip(text) {
+        Some(ip) => Some(ip),
+        None => {
+            wal_payload_common::log!("netlog: {name}=\"{text}\" is not an IPv4 address; using the default");
+            None
+        }
+    }
+}
+
+/// Four decimal octets separated by dots.
+fn parse_ip(text: &str) -> Option<[u8; 4]> {
+    let mut octets = [0u8; 4];
+    let mut parts = 0;
+    for part in text.split('.') {
+        if parts == 4 || part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let value: u16 = part.parse().ok()?;
+        if value > 255 {
+            return None;
+        }
+        octets[parts] = value as u8;
+        parts += 1;
+    }
+    (parts == 4).then_some(octets)
+}
+
+/// The subnet's broadcast address.
+fn broadcast(ip: [u8; 4], mask: [u8; 4]) -> [u8; 4] {
+    [ip[0] | !mask[0], ip[1] | !mask[1], ip[2] | !mask[2], ip[3] | !mask[3]]
+}
 
 /// Connection handles redirected to `WAL_NAMCOES3_CARD_SERVER` (their requests drop HTTPS).
 static REDIRECTED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -279,7 +325,7 @@ unsafe extern "system" fn icmp_close_handle(_handle: usize) -> i32 {
     1
 }
 
-fn dotted(ip: [u8; 4]) -> String {
+pub(crate) fn dotted(ip: [u8; 4]) -> String {
     format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
 }
 
@@ -306,13 +352,14 @@ unsafe extern "system" fn get_adapters_info(info: *mut u8, len: *mut u32) -> u32
         *(info.add(412) as *mut u32) = 1; // Index
         *(info.add(416) as *mut u32) = 6; // MIB_IF_TYPE_ETHERNET
     }
-    put(432, &dotted(CABINET_IP)); // IpAddressList
-    put(448, &dotted(CABINET_MASK));
-    put(472, &dotted(CABINET_GATEWAY)); // GatewayList
+    let (ip, mask, gateway) = cabinet_config();
+    put(432, &dotted(ip)); // IpAddressList
+    put(448, &dotted(mask));
+    put(472, &dotted(gateway)); // GatewayList
     put(488, "255.255.255.255");
     unsafe { *len = SIZE };
     static LOGGED: std::sync::Once = std::sync::Once::new();
-    LOGGED.call_once(|| wal_payload_common::log!("netlog: GetAdaptersInfo -> fake adapter {} gateway {}", dotted(CABINET_IP), dotted(CABINET_GATEWAY)));
+    LOGGED.call_once(|| wal_payload_common::log!("netlog: GetAdaptersInfo -> fake adapter {} gateway {}", dotted(ip), dotted(gateway)));
     0
 }
 
@@ -331,14 +378,15 @@ unsafe extern "system" fn wsa_ioctl(
             std::ptr::write_bytes(outbuf, 0, 76);
             *(outbuf as *mut u32) = 1 | 4; // IFF_UP | IFF_BROADCAST
         }
-        sockaddr(4, CABINET_IP);
-        sockaddr(28, [192, 168, 112, 255]);
-        sockaddr(52, CABINET_MASK);
+        let (ip, mask, _) = cabinet_config();
+        sockaddr(4, ip);
+        sockaddr(28, broadcast(ip, mask));
+        sockaddr(52, mask);
         if !bytes.is_null() {
             unsafe { *bytes = 76 };
         }
         static LOGGED: std::sync::Once = std::sync::Once::new();
-        LOGGED.call_once(|| wal_payload_common::log!("netlog: SIO_GET_INTERFACE_LIST -> {}", dotted(CABINET_IP)));
+        LOGGED.call_once(|| wal_payload_common::log!("netlog: SIO_GET_INTERFACE_LIST -> {} broadcast {}", dotted(ip), dotted(broadcast(ip, mask))));
         return 0;
     }
     let f: unsafe extern "system" fn(usize, u32, *mut c_void, u32, *mut u8, u32, *mut u32, *mut c_void, *mut c_void) -> i32 =

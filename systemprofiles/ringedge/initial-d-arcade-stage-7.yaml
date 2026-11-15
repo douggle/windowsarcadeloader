@@ -82,6 +82,30 @@ options:
           Start without the arcade network: no network check, ALL.Net authentication or
           in-shop network (cabinet link) at boot. Off: the game looks for them (network
           error at boot without them).
+      - key: WAL_RINGEDGE_PAIR
+        label: Linked cabinet (IP)
+        kind: text
+        description: >-
+          The other cabinet's address on this network: two cabinets, each with the other's
+          address here, race each other (the game's offline pair mode: PAIR_CABINET_ADDR with
+          USE_SERVER_BOX = 0 in the run directory's initialD.ini, written at each start).
+          Empty: this cabinet alone. Machines behind different NATs cannot link: both must be
+          in the same network.
+      - key: WAL_RINGEDGE_SEAT
+        label: Seat
+        kind: choice
+        choices: [STANDALONE, A1, B1, A2, B2]
+        description: >-
+          This cabinet's seat of the pair, written in initialD.ini (SEAT_NUMBER).
+          STANDALONE is the cabinet's value for the pair's own seat: leave it unless the
+          cabinets do not find each other, then give them A1 and B1.
+      - key: WAL_RINGEDGE_NETLOG
+        label: Log the cabinet link
+        kind: bool
+        description: >-
+          Log the game's sockets and its datagrams with the other cabinet (address, size,
+          first bytes, each peer the first time) in the run directory's wal-ringedge.log: on
+          when a linked cabinet is set, off for a cabinet alone.
 
 # Control names (the GUI's mapping rows).
 controls:

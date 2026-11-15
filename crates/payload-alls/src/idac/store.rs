@@ -4,17 +4,80 @@
 //! `theory*`, `tips`, `stamps`, `lottery`). Requests merge into it; the server's lock covers a
 //! whole request (load, change, save). Also the car id helpers ARTEMiS's titles counts use.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
-use wal_payload_common::json::Json;
+use crate::Json;
 
 /// Held for each request.
 pub(super) static LOCK: Mutex<()> = Mutex::new(());
 
-const DIR: &str = "Y:\\idac";
+/// The cards in play, by Aime id: the cabinet holding one, and when it last touched it. A real
+/// cabinet locks the card while it plays it, and another cabinet is refused; with the players'
+/// documents on one server (`wal-idacd`) nothing else stops two cabinets overwriting the same
+/// card's saves.
+static CARDS: Mutex<Option<HashMap<u64, (String, u64)>>> = Mutex::new(None);
 
-fn path(user: u64) -> String {
-    format!("{DIR}\\{user}.json")
+/// How long a card stays locked after its cabinet's last request (`WAL_IDACD_LOCK_TTL`, seconds):
+/// a cabinet that was killed, or left the card in the reader, does not hold it for ever.
+fn lock_ttl() -> u64 {
+    std::env::var("WAL_IDACD_LOCK_TTL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300)
+}
+
+/// `WAL_IDACD_LOCK=1`: another cabinet's card is refused (`lock_result` 0) instead of played (the
+/// log says who held it). Off: the request goes through, last writer wins, and the log says so.
+pub(super) fn locks_enforced() -> bool {
+    std::env::var("WAL_IDACD_LOCK").is_ok_and(|v| v.trim() == "1")
+}
+
+fn cards<T>(f: impl FnOnce(&mut HashMap<u64, (String, u64)>) -> T) -> T {
+    let mut held = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    f(held.get_or_insert_with(HashMap::new))
+}
+
+/// The cabinet at `peer` takes `user`'s card; the cabinet still holding it, if another one does
+/// (and has not let go for `lock_ttl`).
+pub(super) fn claim(user: u64, peer: &str, now: u64) -> Option<String> {
+    cards(|held| match held.get(&user) {
+        Some((holder, at)) if holder != peer && *at + lock_ttl() > now => Some(holder.clone()),
+        _ => {
+            held.insert(user, (peer.to_string(), now));
+            None
+        }
+    })
+}
+
+/// `user`'s card let go (the cabinet logged out, or left the card in the reader).
+pub(super) fn release(user: u64, peer: &str) {
+    cards(|held| {
+        if held.get(&user).is_some_and(|(h, _)| h == peer) {
+            held.remove(&user);
+        }
+    })
+}
+
+/// The cards still locked whose cabinets have not been heard from for `lock_ttl`.
+#[allow(dead_code)]
+pub(super) fn locked(now: u64) -> Vec<u64> {
+    cards(|held| held.iter().filter(|(_, (_, at))| *at + lock_ttl() > now).map(|(id, _)| *id).collect())
+}
+
+/// The cabinet's own: `Y:` is the run directory's `AppData` (the profile's drives).
+const CABINET_DIR: &str = "Y:\\idac";
+
+/// Set by a standalone server (`wal-idacd --players`): the players' files then live there.
+static DIR: Mutex<Option<String>> = Mutex::new(None);
+
+pub(super) fn set_dir(dir: &str) {
+    *DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_string());
+}
+
+pub(super) fn dir() -> String {
+    DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| CABINET_DIR.to_string())
+}
+
+fn path(user: u64) -> std::path::PathBuf {
+    std::path::Path::new(&dir()).join(format!("{user}.json"))
 }
 
 pub(super) fn load(user: u64) -> Option<Json> {
@@ -22,8 +85,8 @@ pub(super) fn load(user: u64) -> Option<Json> {
 }
 
 pub(super) fn save(user: u64, doc: &Json) {
-    let _ = std::fs::create_dir_all(DIR);
-    let tmp = format!("{}.tmp", path(user));
+    let _ = std::fs::create_dir_all(dir());
+    let tmp = path(user).with_extension("json.tmp");
     if std::fs::write(&tmp, doc.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, path(user));
     }
@@ -32,7 +95,7 @@ pub(super) fn save(user: u64, doc: &Json) {
 /// Every player (the rankings, the theory rivals), `current` in place of its saved file.
 pub(super) fn players(current: Option<(u64, &Json)>) -> Vec<(u64, Json)> {
     let mut out = Vec::new();
-    if let Ok(dir) = std::fs::read_dir(DIR) {
+    if let Ok(dir) = std::fs::read_dir(dir()) {
         for entry in dir.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(id) = name.strip_suffix(".json").and_then(|n| n.parse::<u64>().ok()) else { continue };

@@ -322,6 +322,34 @@ fn resolves(name: &str) -> bool {
     !name.is_empty() && name != "mobirouter.loc" && name != "dslrouter.loc"
 }
 
+/// The title server when it is not one of the cabinet's own (`WAL_ALLS_TITLE_HOST` without the
+/// router's address: a game server on the internet, `wal-idacd --api`), and its address resolved
+/// by the host's resolver. Only this name leaves the cabinet's network.
+fn title() -> Option<(&'static str, [u8; 4])> {
+    static TITLE: std::sync::OnceLock<Option<(String, [u8; 4])>> = std::sync::OnceLock::new();
+    TITLE
+        .get_or_init(|| {
+            let host = std::env::var("WAL_ALLS_TITLE_HOST").ok()?;
+            let host = host.trim().trim_start_matches("http://").trim_start_matches("https://");
+            let host = host.split('/').next()?.split(':').next()?.trim().to_string();
+            if host.is_empty() || host.parse::<std::net::Ipv4Addr>().is_ok() || host.eq_ignore_ascii_case("localhost") {
+                return None;
+            }
+            let lower = host.to_ascii_lowercase();
+            if lower.ends_with("naominet.jp") || lower.ends_with("sys-all.net") {
+                return None;
+            }
+            use std::net::ToSocketAddrs;
+            let addr = (host.as_str(), 0u16).to_socket_addrs().ok()?.find_map(|a| match a.ip() {
+                std::net::IpAddr::V4(v4) => Some(v4.octets()),
+                _ => None,
+            })?;
+            Some((lower, addr))
+        })
+        .as_ref()
+        .map(|(name, addr)| (name.as_str(), *addr))
+}
+
 /// The address every name resolves to: the router's (a loopback address is refused as
 /// ALL.Net's; its port 80 is the payload's server, `allnet.rs`).
 fn address(_name: &str) -> [u8; 4] {
@@ -354,6 +382,15 @@ fn record(addr: [u8; 4]) -> usize {
 
 unsafe extern "system" fn dns_query_a(name: *const u8, kind: u16, _options: u32, _extra: usize, results: *mut usize, _reserved: usize) -> u32 {
     let name = if name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned() };
+    if let Some((title, addr)) = title() {
+        if kind == 1 && name.eq_ignore_ascii_case(title) {
+            log!("netenv: DnsQuery_A {name} type {kind}: {} (the title server)", dotted(addr));
+            if !results.is_null() {
+                unsafe { *results = record(addr) };
+            }
+            return 0;
+        }
+    }
     let found = kind == 1 && resolves(&name);
     log!("netenv: DnsQuery_A {name} type {kind}: {}", if found { dotted(address(&name)) } else { "not found".into() });
     if !results.is_null() {
@@ -392,6 +429,13 @@ unsafe extern "system" fn getaddrinfo(node: *const u8, service: *const u8, hints
     type F = unsafe extern "system" fn(*const u8, *const u8, *const c_void, *mut usize) -> i32;
     let real: F = unsafe { std::mem::transmute(GETADDRINFO.load(std::sync::atomic::Ordering::Relaxed)) };
     let name = if node.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(node.cast()) }.to_string_lossy().into_owned() };
+    if let Some((title, addr)) = title() {
+        if name.eq_ignore_ascii_case(title) {
+            let a = std::ffi::CString::new(dotted(addr)).unwrap();
+            log!("netenv: getaddrinfo {name}: {} (the title server)", a.to_string_lossy());
+            return unsafe { real(a.as_ptr().cast(), service, hints, result) };
+        }
+    }
     let numeric = name.parse::<std::net::Ipv4Addr>().is_ok() || name.contains(':');
     if name.is_empty() || numeric || name.eq_ignore_ascii_case("localhost") || !resolves(&name) {
         return unsafe { real(node, service, hints, result) };

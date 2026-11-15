@@ -4,7 +4,7 @@
 //! course proficiency, best times, story progress, challenges, versus and theory records).
 //! Season 3's result answers carry the team's league (`Season3UpdateResultTeam`): none here.
 
-use wal_payload_common::json::Json;
+use crate::Json;
 
 use super::records::{self, Trial};
 use super::store::{self, arr, fields, merge, obj, pick, upsert, val};

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mario Kart Arcade GP DX
+GenericName=Arcade racing game
+Comment=Namco ES3 arcade racing game through the Windows Arcade Loader
+Exec=/home/douggle/windowsarcadeloader/tools/launch-mario-kart.sh
+Path=/home/douggle/windowsarcadeloader
+Icon=/home/douggle/windowsarcadeloader/tools/batocera/icon.png
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=mario;kart;namco;arcade;racing;
+StartupNotify=true

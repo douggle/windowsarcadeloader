@@ -14,9 +14,21 @@
 //! gifts, time trial events: ARTEMiS's defaults, off), the game's own time release and avatar
 //! gacha data (`timerelease_no` 0).
 
+// relative to this file's directory: the module is shared with `wal-idacd`, which includes
+// this file by path
+#[path = "idac/factory.rs"]
 mod factory;
+// relative to this file's directory: the module is shared with `wal-idacd`, which includes
+// this file by path
+#[path = "idac/records.rs"]
 mod records;
+// relative to this file's directory: the module is shared with `wal-idacd`, which includes
+// this file by path
+#[path = "idac/store.rs"]
 mod store;
+// relative to this file's directory: the module is shared with `wal-idacd`, which includes
+// this file by path
+#[path = "idac/user.rs"]
 mod user;
 
 use std::collections::HashSet;
@@ -24,8 +36,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Mutex;
 
-use wal_payload_common::json::Json;
-use wal_payload_common::log;
+use crate::Json;
+use crate::log;
 
 /// The store name shown with the players (ALL.Net's place name).
 const STORE_NAME: &str = "WindowsArcadeLoader";
@@ -39,6 +51,9 @@ struct Ctx<'a> {
     body: &'a Json,
     /// The `session` (the Aime user id).
     user: u64,
+    /// The cabinet's address the request came from (`127.0.0.1` in the cabinet's own payload):
+    /// a card's lock is held per cabinet, not per request.
+    peer: &'a str,
 }
 
 impl Ctx<'_> {
@@ -70,8 +85,13 @@ fn ok() -> Json {
     Json::obj().with("status_code", "0")
 }
 
-/// The router's address (the game server's host in the domains the game is given).
+/// The game's API host (`Boot/GetConfigData`'s `api` is `http://<this>/<version>/`, where the
+/// game posts every later request): a standalone server's own `host:port` (`wal-idacd --api`),
+/// else the cabinet's router, which the payload's own game server answers.
 fn host() -> String {
+    if let Some(base) = crate::api_base() {
+        return base;
+    }
     let r = crate::netenv::router();
     format!("{}.{}.{}.{}", r[0], r[1], r[2], r[3])
 }
@@ -271,12 +291,25 @@ fn login(ctx: &Ctx, endpoint: &str) -> Option<Json> {
     Some(match endpoint {
         "checklock" => {
             let user = ctx.body.u("id");
+            // the card's lock: another cabinet playing it was refused by a real one (this the
+            // only thing that keeps two cabinets' saves apart when they share one server)
+            if let Some(holder) = store::claim(user, ctx.peer, now()) {
+                if store::locks_enforced() {
+                    log!("idac: card {user}: in play at the cabinet {holder}, refused (WAL_IDACD_LOCK)");
+                    return Some(ok().with("lock_result", 0u32).with("lock_date", now()).with("session", 0u32));
+                }
+                log!("idac: card {user}: also in play at the cabinet {holder} (last writer wins; WAL_IDACD_LOCK=1 refuses it)");
+            }
             let profile = store::load(user).and_then(|d| d.get("profile").cloned());
-            // a newer game's data is refused (lock_result 2)
-            let digits = |v: &str| v.replace('.', "").chars().take(7).collect::<String>().parse::<u64>().unwrap_or(0);
+            // a newer game's data is refused (lock_result 2); the version is dotted ("2.31.00"),
+            // so it compares part by part and not as a digit string (which a two-digit part broke)
+            let version = |v: &str| {
+                let mut parts = v.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0));
+                Some((parts.next()?, parts.next().unwrap_or(0), parts.next().unwrap_or(0)))
+            };
             let saved = profile.as_ref().map_or("1.00.00".to_string(), |p| p.s("device_version").to_string());
             let client = ctx.header("device_version");
-            let valid = saved.len() >= 7 && client.len() >= 7 && digits(client) >= digits(&saved);
+            let valid = matches!((version(&saved), version(&client)), (Some(s), Some(c)) if c >= s);
             ok().with("lock_result", if valid { 1u32 } else { 2 })
                 .with("lock_date", now())
                 .with("daily_play", 1u32)
@@ -287,8 +320,14 @@ fn login(ctx: &Ctx, endpoint: &str) -> Option<Json> {
                 .with("server_status", 1u32)
                 .with("takeover_data", Vec::new())
         }
-        "unlock" => ok().with("lock_result", 1u32),
-        "relock" => ok().with("lock_result", 1u32).with("lock_date", now()),
+        "unlock" => {
+            store::release(ctx.body.u("id").max(ctx.user), ctx.peer);
+            ok().with("lock_result", 1u32)
+        }
+        "relock" => {
+            store::release(ctx.body.u("id").max(ctx.user), ctx.peer);
+            ok().with("lock_result", 1u32).with("lock_date", now())
+        }
         "guestplay" => ok().with("session", "-1").with("shared_security_key", "Guest").with("session_procseq", 0u32),
         _ => return None,
     })
@@ -355,9 +394,9 @@ fn unknown(category: &str, endpoint: &str) -> Json {
 }
 
 /// The answer to one request (`category`/`endpoint` lower case).
-fn reply(version: &str, category: &str, endpoint: &str, app: &str, body: &Json) -> Json {
+fn reply(version: &str, category: &str, endpoint: &str, app: &str, body: &Json, peer: &str) -> Json {
     let _lock = store::LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ctx = Ctx { version, app, body, user: header_value(app, "session").parse().unwrap_or(0) };
+    let ctx = Ctx { version, app, body, user: header_value(app, "session").parse().unwrap_or(0), peer };
     let answer = if category.is_empty() {
         // a request without its URL's folders (`/Get`: the game's server URL still empty, its
         // host then the command's first word): the endpoint's category found by its name
@@ -395,7 +434,9 @@ fn answer(ctx: &Ctx, category: &str, endpoint: &str) -> Option<Json> {
     }
 }
 
-fn client(stream: TcpStream) -> std::io::Result<()> {
+pub(crate) fn client(stream: TcpStream) -> std::io::Result<()> {
+    // the cabinet's address: the card's lock is held per cabinet
+    let peer = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -428,8 +469,9 @@ fn client(stream: TcpStream) -> std::io::Result<()> {
         None => (String::new(), parts.last().unwrap_or(&"").to_ascii_lowercase()),
     };
     let request = Json::parse(&text).unwrap_or(Json::obj());
-    let answer = reply(&version, &category, &endpoint, &app, &request).to_string();
-    log!("idac: {path} {} -> {}", text.chars().take(600).collect::<String>(), answer.chars().take(300).collect::<String>());
+    let answer = reply(&version, &category, &endpoint, &app, &request, &peer).to_string();
+    // the cabinet's address, so a store's two cabinets can be told apart in the log
+    log!("idac: [{peer}] {path} {} -> {}", text.chars().take(600).collect::<String>(), answer.chars().take(300).collect::<String>());
     let mut out = stream;
     out.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len()).as_bytes())?;
     out.write_all(answer.as_bytes())
@@ -440,6 +482,12 @@ fn serve() {
     match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => {
             log!("idac: server on 127.0.0.1:{port}");
+            // where the game is told its title API is: the layer's WAL_ALLS_TITLE_HOST, or this
+            // cabinet's own payload (the log says which, since both look the same from the game)
+            match std::env::var("WAL_ALLS_TITLE_HOST") {
+                Ok(host) if !host.trim().is_empty() => log!("idac: cards at {}", host.trim()),
+                _ => log!("idac: cards on this cabinet (WAL_ALLS_TITLE_HOST unset)"),
+            }
             for stream in listener.incoming().flatten() {
                 std::thread::spawn(move || {
                     let _ = client(stream);
@@ -450,7 +498,12 @@ fn serve() {
     }
 }
 
+/// The players' directory (`wal-idacd --players`): the cabinet's is `Y:\\idac`.
+pub(crate) fn set_dir(dir: &str) {
+    store::set_dir(dir);
+}
+
 pub(crate) fn init() {
-    let _ = std::fs::create_dir_all("Y:\\idac");
+    let _ = std::fs::create_dir_all(store::dir());
     std::thread::spawn(serve);
 }

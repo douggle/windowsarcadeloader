@@ -165,6 +165,9 @@ pub(crate) fn init() {
 
 /// The game server's echo servers only (Initial D THE ARCADE's NAT check): each datagram sent
 /// back.
+/// Initial D THE ARCADE's game server asks for its own UDP (a NAT check): the 64-bit payload's
+/// cabinet only.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn init_echo() {
     ECHO_ONLY.store(true, Ordering::Relaxed);
     init();

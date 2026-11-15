@@ -7,7 +7,9 @@
 //! wheels through evdev (`ffb.rs`), gamepads as SDL rumble.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
+#[cfg(unix)]
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -97,12 +99,7 @@ impl<'a> Hub<'a> {
             .input
             .exit_keys
             .iter()
-            .map(|n| {
-                n.to_ascii_uppercase()
-                    .parse::<evdev::KeyCode>()
-                    .map(|k| k.code())
-                    .map_err(|_| anyhow::anyhow!("exit_keys: unknown key '{n}'"))
-            })
+            .map(|n| crate::platform::key_code(n).ok_or_else(|| anyhow::anyhow!("exit_keys: unknown key '{n}'")))
             .collect::<Result<Vec<_>>>()?;
 
         let calibrations = wheels::load(&config.root).unwrap_or_else(|e| {
@@ -218,17 +215,7 @@ impl<'a> Hub<'a> {
         if let Some(rx) = &self.keys {
             let pending: Vec<_> = rx.try_iter().collect();
             for (code, value) in pending {
-                if value == 1 && self.exit_keys.contains(&code) {
-                    if !self.exit_requested {
-                        eprintln!("input: exit key pressed");
-                    }
-                    self.exit_requested = true;
-                }
-                for (key, dev) in self.devices.iter_mut() {
-                    if matches!(key, DevKey::Keyboard(_)) {
-                        dev.raw.insert(RawKey::Key(code), value);
-                    }
-                }
+                self.key(code, value);
             }
         }
         if let Some(rx) = &self.pointers {
@@ -260,6 +247,22 @@ impl<'a> Hub<'a> {
                         dev.raw.insert(RawKey::GunOffscreen,outside as i32);
                     }
                 }
+            }
+        }
+    }
+
+    /// A key of a keyboard, pressed (1) or released (0): the exit keys quit the game, the
+    /// players' keyboard mappings read it (the profile's `input.keyboard`).
+    fn key(&mut self, code: u16, value: i32) {
+        if value == 1 && self.exit_keys.contains(&code) {
+            if !self.exit_requested {
+                eprintln!("input: exit key pressed");
+            }
+            self.exit_requested = true;
+        }
+        for (key, dev) in self.devices.iter_mut() {
+            if matches!(key, DevKey::Keyboard(_)) {
+                dev.raw.insert(RawKey::Key(code), value);
             }
         }
     }
@@ -505,6 +508,11 @@ impl<'a> Hub<'a> {
             Event::JoyHatMotion { which, hat_idx, state, .. } => {
                 self.set(which, RawKey::JoyHat(hat_idx), hat_bits(state), false)
             }
+            // the game window's keys, where there is no evdev (Windows): the same key codes
+            #[cfg(windows)]
+            Event::KeyDown { scancode: Some(sc), repeat: false, .. } => self.key(sc.to_i32() as u16, 1),
+            #[cfg(windows)]
+            Event::KeyUp { scancode: Some(sc), .. } => self.key(sc.to_i32() as u16, 0),
             _ => {}
         }
     }
@@ -526,6 +534,7 @@ pub fn hat_bits(state: HatState) -> i32 {
 
 /// Reads every keyboard with evdev (no grab: the game window still gets its keys): (key code,
 /// value) events, and the number of keyboards.
+#[cfg(unix)]
 pub fn start_keyboards() -> (Receiver<(u16, i32)>, usize) {
     let (tx, rx) = channel();
     let mut count = 0;
@@ -551,6 +560,15 @@ pub fn start_keyboards() -> (Receiver<(u16, i32)>, usize) {
     (rx, count)
 }
 
+/// Windows: no evdev, the game window's SDL key events reach the players (`Hub::handle`);
+/// the GUI's capture window reads its own keys the same way.
+#[cfg(windows)]
+pub fn start_keyboards() -> (Receiver<(u16, i32)>, usize) {
+    let (_tx, rx) = channel();
+    (rx, 0)
+}
+
+#[cfg(unix)]
 fn read_keyboard(mut dev: evdev::Device, tx: Sender<(u16, i32)>) {
     while let Ok(events) = dev.fetch_events() {
         for ev in events {

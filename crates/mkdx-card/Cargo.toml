@@ -1,0 +1,8 @@
+[package]
+name = "wal-mkdx-card"
+description = "Mario Kart Arcade GP DX card server: one profile per card, over HTTP (used by the loader payload and the standalone server)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]

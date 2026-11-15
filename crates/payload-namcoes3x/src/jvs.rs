@@ -123,6 +123,8 @@ struct Board {
     str_steer_off: i32,
     /// Steering-check records served (0..=5).
     str_steer_count: u32,
+    /// Whether the phase-3 reply replay was logged.
+    str_phase3_logged: bool,
     /// Mach Storm's layout, its inverted axes and digital x, y, throttle (0x80 = center).
     flight: bool,
     reverse_y: bool,
@@ -157,6 +159,7 @@ fn install(modules: &[usize], flight: bool) {
         str_steering_since: None,
         str_steer_off: -1,
         str_steer_count: 0,
+        str_phase3_logged: false,
         flight,
         reverse_y: flag("WAL_NAMCOES3_REVERSE_Y", false),
         reverse_throttle: flag("WAL_NAMCOES3_REVERSE_THROTTLE", false),
@@ -167,9 +170,61 @@ fn install(modules: &[usize], flight: bool) {
     serial::MODEM_STATUS[1].store(0x10, Ordering::Relaxed);
     let ports = std::env::var("WAL_NAMCOES3_JVS_PORT").unwrap_or_else(|_| "COM3".into());
     for port in ports.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        serial::install_in(port, process, modules);
+        serial::install_streaming_in(port, process, pending_status_frame, modules);
         log!("jvs: Namco I/O board on {port}");
     }
+}
+
+/// A 32-bit read of the game image at `rva`.
+fn read_image_u32(rva: usize) -> Option<u32> {
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let mut value = 0u32;
+    let ok = unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(), (base + rva) as *const _, (&mut value as *mut u32).cast(), 4, std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(value)
+}
+
+/// The I/O library's object (`0xec3734`) is running its revision query: state 3 with a
+/// request pending at `+0x11c`. Its reply parser takes whatever frame is newest on the
+/// channel, and the game reads the whole record set ahead of that phase, so the board's
+/// reply has to be re-sent until the library consumes it.
+fn ic_revision_pending() -> bool {
+    if super::game_version() != Some(super::MkdxVersion::V11816) { return false; }
+    let Some(object) = read_image_u32(0x00AC3734).filter(|o| *o != 0) else { return false; };
+    let object = object as usize;
+    let mut state = 0u32;
+    let mut pending = 0u8;
+    unsafe {
+        ReadProcessMemory(GetCurrentProcess(), (object + 4) as *const _, (&mut state as *mut u32).cast(), 4, std::ptr::null_mut());
+        ReadProcessMemory(GetCurrentProcess(), (object + 0x11c) as *const _, (&mut pending as *mut u8).cast(), 1, std::ptr::null_mut());
+    }
+    state == 3 && pending == 1
+}
+
+/// The board answers on its own too: once the library's revision query is pending it sends
+/// no further polls, so the frame has to arrive unsolicited. The serial shim asks this when
+/// the game reads the port and no reply is queued. The reply comes from the same path as a
+/// `70 15 59 20` poll, so its framing matches the polled replies byte for byte.
+fn pending_status_frame() -> Vec<u8> {
+    static PUSHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if !ic_revision_pending() {
+        return Vec::new();
+    }
+    let mut guard = BOARD.lock().unwrap();
+    let Some(board) = guard.as_mut() else { return Vec::new() };
+    // The poll the game issues at this point, with the mailbox offset at 0x59 (the
+    // 10-byte record), so the reply carries the same command set as a real poll.
+    let frame = packet_reply(board, &[
+        0x01, 0x11, 0x20, 0x01, 0x03, 0x21, 0x01, 0x22, 0x06, 0x32, 0x03, 0x00, 0x00, 0x00,
+        0x70, 0x15, 0x59, 0x20, 0x00,
+    ]);
+    if PUSHED.fetch_add(1, Ordering::Relaxed) < 4 {
+        log!("jvs: pushed the unsolicited revision frame ({} bytes): {:02X?}", frame.len(), frame);
+    }
+    frame
 }
 
 /// The STR driver sets this state to 0..4 for each boot check and 6 while idle.
@@ -196,11 +251,30 @@ fn str_reader_state() -> i32 {
     if ok == 0 { -2 } else if state == 6 { -1 } else if state > 4 { -2 } else { state as i32 }
 }
 
+/// The sub-board answers a five-phase mailbox exchange (the poll at 0x604cf0
+/// builds `02 <cmd> 00 <sub> <cmd> 03` per phase) and every reply record echoes
+/// its own command byte at [1]. The game's record validators key off it, so a
+/// record that echoes the wrong command is dropped before the phase parser runs.
+const STR_COMMANDS: [u8; 5] = [b'0', b'A', b'1', b'2', b'4'];
+
+/// The record stored at a mailbox offset: the boot round reads 0x00, 0x07, 0x0E, 0x24,
+/// 0x2E, and the check round the same five records at 0x35, 0x3C, 0x43, 0x59, 0x63.
+fn mailbox_step(off: i32) -> Option<usize> {
+    match off {
+        0x00 | 0x35 => Some(0),
+        0x07 | 0x3C => Some(1),
+        0x0E | 0x43 => Some(2),
+        0x24 | 0x59 => Some(3),
+        0x2E | 0x63 => Some(4),
+        _ => None,
+    }
+}
+
 fn str_record(step: usize) -> Vec<u8> {
     let len = [7, 7, 0x16, 0x0A, 7][step];
     let mut data = vec![0; len];
     data[0] = 0x02; // STX
-    data[1] = b'A';
+    data[1] = STR_COMMANDS[step]; // echo of the command this record answers
     data[4] = b'1'; // boot check status
     if step == 3 {
         data[2] = 1; // the 10-byte record requires record[2] != 0
@@ -219,7 +293,7 @@ fn str_check_record(step: usize) -> Vec<u8> {
     let len = [7, 7, 0x16, 0x0A, 7][step];
     let mut data = vec![0; len];
     data[0] = 0x02; // STX
-    data[1] = b'A';
+    data[1] = STR_COMMANDS[step]; // echo of the command this record answers
     data[4] = b'1'; // check status: ok
     if step == 3 {
         data[2] = 0x01; // the 10-byte record requires record[2] != 0
@@ -487,7 +561,20 @@ fn packet_reply(board: &mut Board, p: &[u8]) -> Vec<u8> {
                     if form != 0x20 {
                         log!("jvs: 70 15 off {off:02x} form {form:02x} extra {extra:02x}", off = arg(2), extra = arg(4));
                     }
-                    if form == 0x20 {
+                    if form == 0x20 && ic_revision_pending() {
+                        // The library's revision query is pending: answer the poll with the
+                        // record stored at the offset it reads, so the library can re-read the
+                        // mailbox while its parser runs. The 10-byte record at 0x59 carries
+                        // status '1' at [4] and revision '1' at [6]: that verifies the board.
+                        let step = mailbox_step(arg(2) as i32).unwrap_or(3);
+                        let record = str_check_record(step);
+                        rep.push(record.len() as u8);
+                        rep.extend_from_slice(&record);
+                        if !board.str_phase3_logged {
+                            board.str_phase3_logged = true;
+                            log!("jvs: revision reply served while the library's phase-3 request is pending");
+                        }
+                    } else if form == 0x20 {
                         let state = str_reader_state();
                         if state == -1 {
                             board.str_served = -1;
@@ -518,33 +605,35 @@ fn packet_reply(board: &mut Board, p: &[u8]) -> Vec<u8> {
                                 // length. The real board runs the self-test
                                 // asynchronously, so the first record only
                                 // appears once STEER_DELAY has passed.
+                                // The sub-board's mailbox is memory: a read returns the record
+                                // stored at that offset, every time the library polls it (it
+                                // re-reads while its parser runs). The check round reads 0x35,
+                                // 0x3C, 0x43, 0x59, 0x63 — 7, 7, 22, 10 and 7 bytes; 0x59
+                                // carries status '1' at [4] and revision '1' at [6].
                                 let off = arg(2) as i32;
-                                let step = board.str_steer_count as usize;
-                                if step >= 5 {
-                                    rep.push(0); // check stream finished
-                                } else if off != board.str_steer_off {
-                                    // The game advanced to the next offset;
-                                    // serve the next check record. The first
-                                    // one waits for the async self-test delay.
-                                    let ready = if step == 0 {
-                                        let now = Instant::now();
-                                        let since = *board.str_steering_since.get_or_insert(now);
-                                        now.duration_since(since) >= STEER_DELAY
-                                    } else {
-                                        true
-                                    };
-                                    if ready {
-                                        let record = str_check_record(step);
-                                        rep.push(record.len() as u8);
-                                        rep.extend_from_slice(&record);
-                                        board.str_steer_off = off;
-                                        board.str_steer_count = step as u32 + 1;
-                                        log!("jvs: STR check record {} ({} bytes) at off {off:02x}", step, record.len());
-                                    } else {
-                                        rep.push(0);
+                                match mailbox_step(off) {
+                                    Some(step) => {
+                                        // The board runs its self-test asynchronously: the first
+                                        // check record only appears once STEER_DELAY has passed.
+                                        let ready = step != 0 || board.str_steer_count > 0 || {
+                                            let now = Instant::now();
+                                            let since = *board.str_steering_since.get_or_insert(now);
+                                            now.duration_since(since) >= STEER_DELAY
+                                        };
+                                        if ready {
+                                            let record = str_check_record(step);
+                                            rep.push(record.len() as u8);
+                                            rep.extend_from_slice(&record);
+                                            if board.str_steer_off != off {
+                                                log!("jvs: STR check record {} ({} bytes) at off {off:02x}", step, record.len());
+                                            }
+                                            board.str_steer_off = off;
+                                            board.str_steer_count = board.str_steer_count.max(step as u32 + 1);
+                                        } else {
+                                            rep.push(0);
+                                        }
                                     }
-                                } else {
-                                    rep.push(0); // still polling the same offset
+                                    None => rep.push(0),
                                 }
                             } else {
                                 rep.push(0);

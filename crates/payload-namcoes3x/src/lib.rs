@@ -14,6 +14,7 @@ use wal_protocol::{button, output};
 
 mod amcus;
 mod bnusio;
+mod camera;
 mod jvs;
 mod ipc;
 mod machstorm;
@@ -70,6 +71,9 @@ fn thread_input() {
     unsafe { patch_mkdx_content_router(); }
     unsafe { patch_mkdx_net_check(); }
     unsafe { patch_mkdx_str_check(); }
+    unsafe { patch_mkdx_namcam_check(); }
+    unsafe { patch_mkdx_ic_check(); }
+    ic_status_shim();
     unsafe { patch_mkdx_auto_accel(); }
     unsafe { hook_game_log(); }
     wal_payload_common::dinput::init();
@@ -88,6 +92,9 @@ fn thread_input() {
         }
         hook_error_registrar();
     }
+    // the cabinet's NamCam, from a real USB camera (Media Foundation, which Wine implements
+    // without any video capture device)
+    camera::install();
     std::thread::spawn(force_feedback_loop);
     // TEMP debug: online/offline flags.
     std::thread::spawn(|| {
@@ -97,14 +104,54 @@ fn thread_input() {
         loop {
             let net = safe_read::<u32>(at(0xec2a0c)).unwrap_or(0) as usize;
             let auth = safe_read::<u32>(at(0xec2a04)).and_then(|p| safe_read::<u32>(p as usize)).unwrap_or(0) as usize;
-            let l = format!("flags: net={net:#x} db0={:?} auth={auth:#x} cdc={:?} ce0={:?} ce4={:?} ce8={:?}",
+            let ic = safe_read::<u32>(at(0xec3734)).unwrap_or(0) as usize;
+            let icf = |o: usize| if ic != 0 { safe_read::<u8>(ic + o) } else { None };
+            let l = format!("flags: net={net:#x} db0={:?} auth={auth:#x} cdc={:?} ce0={:?} ce4={:?} ce8={:?} ic={ic:#x} st={:?} tick={:?} rev={:?}/{:?} v={:?}{:?}{:?}{:?}{:?} pend={:?} tr={:?} buf={}",
                 if net != 0 { safe_read::<u8>(net + 0xdb0) } else { None },
                 if auth != 0 { safe_read::<u8>(auth + 0xcdc) } else { None },
                 if auth != 0 { safe_read::<u8>(auth + 0xce0) } else { None },
                 if auth != 0 { safe_read::<u32>(auth + 0xce4) } else { None },
-                if auth != 0 { safe_read::<u32>(auth + 0xce8) } else { None });
+                if auth != 0 { safe_read::<u32>(auth + 0xce8) } else { None },
+                if ic != 0 { safe_read::<u32>(ic + 4) } else { None },
+                if ic != 0 { safe_read::<u32>(ic + 0x120) } else { None },
+                icf(0x115), icf(0x116),
+                icf(0x117), icf(0x118), icf(0x119), icf(0x11a), icf(0x11b),
+                icf(0x11c),
+                safe_read::<u8>(at(0xec5c00)),
+                (0..8).map(|k| safe_read::<u8>(ic + 0x88 + k).map_or("--".into(), |b| format!("{b:02X}"))).collect::<Vec<_>>().join(" "));
             if l != last { wal_payload_common::log!("{l}"); last = l; }
             std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+}
+
+/// The IC self-test task (0x603245 nominal) advances only while the I/O library holds both
+/// its "board verified" byte (`+0x11a`) and revision `'1'` (`+0x116`); otherwise it starts the
+/// library's revision query and waits, which parks the boot check on whatever item follows
+/// the IC one (the local network check) for good: the board answers that query (`jvs.rs`),
+/// but this dump's library never consumes the reply. Keep the pair a consumed reply would
+/// have set in place, under the same `WAL_NAMCOES3_IC_PATCH` switch as the check's patches.
+fn ic_status_shim() {
+    if std::env::var("WAL_NAMCOES3_IC_PATCH").map_or(true, |v| v.trim() != "1") { return; }
+    if game_version() != Some(MkdxVersion::V11816) { return; }
+    let base = game_base();
+    if base == 0 { return; }
+    std::thread::spawn(move || {
+        let mut logged = false;
+        loop {
+            if let Some(object) = safe_read::<u32>(base + 0xec3734 - 0x400000).filter(|o| *o != 0) {
+                let object = object as usize;
+                for (offset, value) in [(0x11ausize, 1u8), (0x116, b'1')] {
+                    if safe_read::<u8>(object + offset) != Some(value) {
+                        unsafe { std::ptr::write_volatile((object + offset) as *mut u8, value); }
+                        if !logged {
+                            logged = true;
+                            wal_payload_common::log!("namcoes3: IC status set (revision '1', board verified)");
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     });
 }
@@ -335,6 +382,95 @@ unsafe fn patch_mkdx_str_check() {
             FlushInstructionCache(GetCurrentProcess(), address.cast(), replacement.len());
         }
         wal_payload_common::log!("namcoes3: skipped {} boot steering self-test ({name})", version.name());
+    }
+}
+
+/// The boot self-test waits for the cabinet's NamCam to become ready and, after 600 ticks
+/// with the camera still in its "waiting" state, raises E??=0x47 and halts on the error
+/// screen. A cabinet driven without a camera never gets there. At 0x602C63 the check is
+/// `cmp dword [esi+0x48],1 / jne 0x602C77`; the jump skips the raise when the camera is not
+/// waiting. Forcing it (`jne` -> `jmp`) leaves the camera in state 3 ("no camera") and the
+/// boot continues without the NamCam.
+unsafe fn patch_mkdx_namcam_check() {
+    let Some(version) = game_version() else { return; };
+    let base = game_base();
+    if base == 0 { return; }
+    let patches: &[(usize, &[u8], &[u8], &str)] = match version {
+        MkdxVersion::V11816 => &[
+            (0x202c67, &[0x75, 0x0e], &[0xeb, 0x0e], "namcam-check-skip"),
+            // 0x602C77: the timed-out check parks the camera in state 3 ("absent"), and the
+            // boot keeps waiting on it. Report state 2 ("ready") instead: the photo feature
+            // never gets a frame, but the camera check finishes and the game boots.
+            (0x202c7a, &[0x03, 0x00, 0x00, 0x00], &[0x02, 0x00, 0x00, 0x00], "namcam-state-ready"),
+        ],
+        MkdxVersion::V11022 => &[],
+    };
+    for (rva, expected, replacement, name) in patches {
+        let address = (base + rva) as *mut u8;
+        if unsafe { std::slice::from_raw_parts(address, expected.len()) } != *expected {
+            wal_payload_common::log!("namcoes3: NamCam-check {name} signature mismatch; skipped");
+            continue;
+        }
+        let mut old = 0;
+        if unsafe { VirtualProtect(address.cast(), replacement.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
+            wal_payload_common::log!("namcoes3: NamCam-check {name} VirtualProtect failed");
+            continue;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(replacement.as_ptr(), address, replacement.len());
+            VirtualProtect(address.cast(), replacement.len(), old, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), address.cast(), replacement.len());
+        }
+        wal_payload_common::log!("namcoes3: skipped the boot NamCam check ({name})");
+    }
+}
+
+/// E23-02: the IC self-test requires the I/O library's "board verified" byte (`+0x11a`)
+/// and revision `+0x116=='1'`, which only the library's own revision-query reply sets.
+/// The board emulation answers that query (`jvs.rs`); with `WAL_NAMCOES3_IC_PATCH=1` the
+/// check's raise is skipped and its task reports success, for dumps whose library never
+/// consumes the reply.
+unsafe fn patch_mkdx_ic_check() {
+    if std::env::var("WAL_NAMCOES3_IC_PATCH").map_or(true, |v| v.trim() != "1") { return; }
+    let Some(version) = game_version() else { return; };
+    let base = game_base();
+    if base == 0 { return; }
+    let patches: &[(usize, &[u8], &[u8], &str)] = match version {
+        MkdxVersion::V11816 => &[
+            // 0x6032E0: mov (%eax),%edi (the raise's setup) -> jmp 0x6032EF, skipping
+            // `push 0x62/0x63` and the registrar call.
+            (0x2032e0, &[0x8b, 0x38], &[0xeb, 0x0d], "ic-check-skip"),
+            // 0x6032F9: the timeout parks the task in state 3 -> state 2 (success).
+            (0x2032f9, &[0x03, 0x00, 0x00, 0x00], &[0x02, 0x00, 0x00, 0x00], "ic-state-ready"),
+            // 0x60303C: `je 0x60309A` (the reader poll failed: keep waiting, and 600 ticks
+            // later E07-11 "IC CARD R/W DISCONNECT(UNIT)", code 0x43) -> always take the
+            // success path at 0x60303E, which marks the unit ready. The reader is emulated.
+            (0x20303c, &[0x74, 0x5c], &[0x90, 0x90], "ic-unit-ready"),
+            // 0x6033F2: `je 0x603432` (the vendor read at 0x601450 found no vendor unit: keep
+            // waiting, and 900 ticks later "IC CARD VENDOR DISCONNECT", code 0x45/0x46) ->
+            // fall into the success block at 0x6033F4, which parks the task in state 2. No
+            // vendor (Banapass dispenser) is emulated, so the check reports it ready.
+            (0x2033f2, &[0x74, 0x3e], &[0x90, 0x90], "vendor-ready"),
+        ],
+        MkdxVersion::V11022 => &[],
+    };
+    for (rva, expected, replacement, name) in patches {
+        let address = (base + rva) as *mut u8;
+        if unsafe { std::slice::from_raw_parts(address, expected.len()) } != *expected {
+            wal_payload_common::log!("namcoes3: IC-check {name} signature mismatch; skipped");
+            continue;
+        }
+        let mut old = 0;
+        if unsafe { VirtualProtect(address.cast(), replacement.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
+            wal_payload_common::log!("namcoes3: IC-check {name} VirtualProtect failed");
+            continue;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(replacement.as_ptr(), address, replacement.len());
+            VirtualProtect(address.cast(), replacement.len(), old, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), address.cast(), replacement.len());
+        }
+        wal_payload_common::log!("namcoes3: IC patch applied ({name})");
     }
 }
 
@@ -672,6 +808,11 @@ fn card_data() -> [u8; 168] {
     data
 }
 
+/// The inserted card's record, for the card server's per-card profiles.
+pub(crate) fn card_record() -> [u8; 168] {
+    card_data()
+}
+
 /// The game's pending card-tap request (callback, context): a new request replaces it, a
 /// cancel clears it.
 static TOUCH_REQUEST: std::sync::Mutex<Option<(TouchCallback, usize)>> = std::sync::Mutex::new(None);
@@ -710,6 +851,7 @@ fn touch_card() -> bool {
 pub unsafe extern "system" fn BngRwReqWaitTouch(
     _reader: u32, _timeout: i32, _flags: u32, callback: Option<TouchCallback>, context: *mut c_void,
 ) -> i32 {
+    bng_call("BngRwReqWaitTouch");
     let Some(callback) = callback else { return -1 };
     *TOUCH_REQUEST.lock().unwrap() = Some((callback, context as usize));
     static WATCHER: std::sync::Once = std::sync::Once::new();
@@ -754,33 +896,59 @@ macro_rules! export {
 }
 
 
-export!(bng_init, "BngRwInit", () -> i32, 0);
-export!(bng_fin, "BngRwFin", () -> i32, 0);
+
+/// `BngRwIsCmdExec(cmd)` reports whether command `cmd` has executed. The boot vendor R/W
+/// step issues a command (LED power) and then polls this every ~16 ms until it answers
+/// non-zero, so 0 means "still running" and never completes the check.
+fn bng_cmd_done(cmd: u32) {
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xffff_ffff);
+    if LAST.swap(cmd, std::sync::atomic::Ordering::Relaxed) != cmd {
+        wal_payload_common::log!("bngrw: BngRwIsCmdExec id {cmd:#x}");
+    }
+}
+
+/// Trace the vendor reader calls the game makes (the boot "IC card vendor R/W" step).
+fn bng_call(name: &'static str) {
+    static TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 250 {
+        wal_payload_common::log!("bngrw: {name}");
+    }
+}
+
+export!(bng_init, "BngRwInit", () -> i32, { bng_call("BngRwInit"); 0 });
+export!(bng_fin, "BngRwFin", () -> i32, { bng_call("BngRwFin"); 0 });
 export!(bng_version, "BngRwGetVersion", () -> u32, 0x0001_0000);
 export!(bng_reset, "BngRwDevReset", (_reader: u32, callback: Option<ResetCallback>, context: *mut isize) -> i32, {
+    bng_call("BngRwDevReset");
     if let Some(callback) = callback { let context = context as usize; std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); unsafe { callback(0, 0, context as *mut isize); } }); }
     1
 });
 export!(bng_attach, "BngRwAttach", (_reader: u32, _name: *const c_char, _a: i32, _b: i32, callback: Option<AttachCallback>, context: *mut isize) -> u64, {
+    bng_call("BngRwAttach");
+    wal_payload_common::log!("bngrw: attach cb {:?} ctx {:#x}", callback.map(|c| c as usize), context as usize);
+    // Status 0 is success (as the reset below and the 64-bit reader's attach reply): a
+    // nonzero status is a reader error, which the game shows as E07-11 "IC CARD R/W
+    // DISCONNECT(UNIT)" once the boot self-test is past and the unit is attached.
     if let Some(callback) = callback { let context = context as usize; std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); unsafe { callback(0, 0, context as *mut isize); } }); }
     1
 });
 export!(bng_station, "BngRwGetStationID", (_out: *mut u32) -> i32, 1);
 export!(bng_fw, "BngRwGetFwVersion", (_out: *mut u32) -> i32, 1);
 export!(bng_retry, "BngRwGetTotalRetryCount", (_out: *mut u32) -> i32, 0);
-export!(bng_cmd, "BngRwIsCmdExec", (_cmd: u32) -> i32, 0);
+export!(bng_cmd, "BngRwIsCmdExec", (_cmd: u32) -> i32, { bng_cmd_done(_cmd); 1 });
 export!(bng_mifare, "BngRwExReadMifareAllBlock", (_a: u32, _b: *mut c_void) -> i32, 1);
 export!(bng_action, "BngRwReqAction", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, 1);
 export!(bng_auth, "BngRwReqAiccAuth", (_a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32, _g: u32) -> i32, 1);
-export!(bng_beep, "BngRwReqBeep", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, 1);
+export!(bng_beep, "BngRwReqBeep", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, { bng_call("BngRwReqBeep"); 1 });
 export!(bng_cancel, "BngRwReqCancel", (_a: u32) -> i32, {
+    bng_call("BngRwReqCancel");
     *TOUCH_REQUEST.lock().unwrap() = None;
     1
 });
 export!(bng_cleanup, "BngRwReqFwCleanup", (_a: u32, _b: u32, _c: u32) -> i32, 1);
 export!(bng_fw_update, "BngRwReqFwVersionup", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, 1);
 export!(bng_latch, "BngRwReqLatchID", (_a: u32, _b: u32, _c: u32) -> i32, 1);
-export!(bng_led, "BngRwReqLed", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, 1);
+export!(bng_led, "BngRwReqLed", (_a: u32, _b: u32, _c: u32, _d: u32) -> i32, { bng_call("BngRwReqLed"); 1 });
 export!(bng_mail, "BngRwReqSendMailTo", (_a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32, _g: u32, _h: u32, _i: u32, _j: u32) -> i32, 1);
 export!(bng_url, "BngRwReqSendUrlTo", (_a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32, _g: u32, _h: u32) -> i32, 1);
-export!(bng_power, "BngRwSetLedPower", (_a: u32, _b: u32, _c: u32) -> i32, 1);
+export!(bng_power, "BngRwSetLedPower", (_a: u32, _b: u32, _c: u32) -> i32, { bng_call("BngRwSetLedPower"); 1 });

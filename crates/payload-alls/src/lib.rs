@@ -73,7 +73,6 @@ mod cts;
 mod daemon;
 mod dashboard;
 mod english;
-mod expmode;
 mod ffb;
 mod gore;
 mod gs;
@@ -83,15 +82,8 @@ mod gunsensor;
 mod hkb;
 mod hotd;
 mod icf;
-mod idac;
 mod idz;
 mod idzenglish;
-mod indbind;
-mod indctl;
-mod indlog;
-mod indrecv;
-mod indrun;
-mod indstate;
 mod inifile;
 mod io4;
 mod led;
@@ -101,6 +93,30 @@ mod registry;
 mod stat;
 mod sysfile;
 mod udp;
+// Initial D THE ARCADE's cabinet (a 64-bit UE4 game): its game server, the API-set resolver and
+// IndRun's bindings, receivers and hooks are x86-64 code, in the 64-bit payload only (the 32-bit
+// one serves the Nu games: CHUNITHM and Initial D ARCADE STAGE Zero)
+#[cfg(target_arch = "x86_64")]
+mod expmode;
+#[cfg(target_arch = "x86_64")]
+mod idac;
+#[cfg(target_arch = "x86_64")]
+mod indbind;
+#[cfg(target_arch = "x86_64")]
+mod indctl;
+#[cfg(target_arch = "x86_64")]
+mod indlog;
+#[cfg(target_arch = "x86_64")]
+mod indrecv;
+#[cfg(target_arch = "x86_64")]
+mod indrun;
+#[cfg(target_arch = "x86_64")]
+mod indstate;
+
+/// The idac tree (`idac.rs`, shared with the standalone server `wal-idacd`) builds its answers
+/// from these two, crate-root paths in both programs.
+pub(crate) use wal_payload_common::json::Json;
+pub(crate) use wal_payload_common::log;
 
 use std::ffi::c_void;
 
@@ -108,6 +124,13 @@ use windows_sys::Win32::Foundation::HINSTANCE;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
 static mut MODULE: HINSTANCE = std::ptr::null_mut();
+
+/// The game server's own URL when a standalone server answers instead of this payload
+/// (`wal-idacd --api`): none here, the payload is the game server and the game's API base is the
+/// cabinet's router, which the payload's server takes over.
+pub(crate) fn api_base() -> Option<String> {
+    None
+}
 
 /// This payload's own module (amdaemon loads its video library from it: `amvideo`).
 pub(crate) fn module() -> HINSTANCE {
@@ -186,16 +209,7 @@ fn start() {
                 led::init("COM2");
                 dashboard::init();
             } else if std::env::var("WAL_ALLS_BOARD").is_ok_and(|v| v.trim() == "idac") {
-                // the game server (Aime card players), the cabinet's Windows (segatools' indrun)
-                idac::init();
-                indrun::init();
-                expmode::install();
-                // the game server's echo servers (its NAT check)
-                udp::init_echo();
-                // COM1: the force feedback board (Sega World Drivers Championship's), COM2 the
-                // 837-15070 LED board
-                ffb::init();
-                led::init_15070("COM2");
+                idac_process();
             } else if std::env::var("WAL_ALLS_BOARD").is_ok_and(|v| v.trim() == "idz") {
                 // Initial D ARCADE STAGE Zero (segatools' idzhook): its game server (Aime card
                 // players), COM1 the force feedback board (Sega World Drivers Championship's),
@@ -241,6 +255,25 @@ fn start() {
             }
         }
     }
+}
+
+/// Initial D THE ARCADE's cabinet: the game server (Aime card players), the cabinet's Windows
+/// (segatools' indrun), the API-set resolver, the game server's echo servers (its NAT check) and
+/// the boards (COM1 the force feedback board, COM2 the 837-15070 LED board). A 64-bit game: only
+/// in the 64-bit payload.
+#[cfg(target_arch = "x86_64")]
+fn idac_process() {
+    idac::init();
+    indrun::init();
+    expmode::install();
+    udp::init_echo();
+    ffb::init();
+    led::init_15070("COM2");
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn idac_process() {
+    wal_payload_common::log!("alls: WAL_ALLS_BOARD=idac is a 64-bit game: the 32-bit payload has no cabinet for it");
 }
 
 /// CHUNITHM's programs: the game (its devices first: the system's hooks pass the serial calls

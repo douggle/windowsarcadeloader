@@ -1642,7 +1642,8 @@ Kart Arcade GP DX is its game. Main reference for ES3 games:
 [bananatools](https://gitea.tendokyu.moe/TeamTofuShop/bananatools) (public domain,
 segatools-style hooks for Bandai Namco PC hardware). Its `mkachook` targets MKDX and its
 `dist/mkac/bananatools.ini` gives the game's identity (game id `SBZB`, game cd `MK31`,
-ALL.Net version `1.10`, CA config version `18.16`, network `192.168.112.0`). Other useful
+ALL.Net version `1.10`, CA config version `18.16`, network `192.168.112.0`; `WAL_NAMCOES3_CABINET_IP`/`_MASK`/`_GATEWAY` move it, one address per
+  instance on a shared virtual network). Other useful
 parts: `amcus/` (AMAuthd replacement), `board/` (NA-JV JVS board, Banapass serial reader
 `bpreader`), `platform/` (dongle, network environment, DNS redirects).
 
@@ -1659,13 +1660,44 @@ parts: `amcus/` (AMAuthd replacement), `board/` (NA-JV JVS board, Banapass seria
 - **Card server.** The card-server client talks HTTPS (WinHttp, default port, flag
   `WINHTTP_FLAG_SECURE`) to `192.168.112.254`, paths `/<region>/<api>/<function>`. All
   WinHttp strings are UTF-16. `WAL_NAMCOES3_CARD_SERVER` redirects that host to another
-  `host:port` as plain HTTP (`netlog.rs`); `WAL_NAMCOES3_PROFILE_SERVER=1` serves a fully
-  unlocked profile there (`profile.rs`, data from
+  `host:port` as plain HTTP (`netlog.rs`); `WAL_NAMCOES3_PROFILE_SERVER=1` serves each card's own
+  profile there (`profile.rs`, data from
   [MKDX-Unlocked-Profile](https://github.com/Harmmmm/MKDX-Unlocked-Profile):
-  `server/getStatus`, `amid/getAmidInfo_bf`, `player/getData`, `judgement/getData`).
+  `server/getStatus`, `amid/getAmidInfo_bf`, `player/getData`, `judgement/getData`). The same
+  store is the standalone `mkdx-card-server` (`crates/mkdx-card`, `crates/mkdx-card-server`) for
+  a card server on another machine: `WAL_MKDX_CARD_ADDR=0.0.0.0:49200
+  WAL_NAMCOES3_CARD_DATA=/srv/mkdx-cards cargo run --release -p wal-mkdx-card-server`, with
+  `WAL_NAMCOES3_CARD_SERVER=<host>:49200` in the profile. Its card is the
+  `card`/`access_code`/`chip` field of the request, else `WAL_MKDX_CARD_DEFAULT_ID`.
+
+  The server also runs off-machine (`douggle.us`, Ubuntu 26.04 x86_64): `mkdx-card-server` is
+  built for x86_64 Linux (nothing but libc), installed as `/usr/local/bin/mkdx-card-server`,
+  and runs as the system service `mkdx-card-server` with `User=mkdx`,
+  `Environment=WAL_NAMCOES3_CARD_DATA=/var/lib/mkdx-cards` and `WAL_MKDX_CARD_ADDR=0.0.0.0:49200`;
+  the profile then points `WAL_NAMCOES3_CARD_SERVER` at `<host>:49200` (`douggle.us:49200`).
+  The installer is `install-mkdx.sh` in the operator's home there. The service has no
+  authentication and speaks plain HTTP, so anyone who can reach the port can read and
+  overwrite card profiles: keep it firewalled, or allowlist the cabinet's address.
+
+  Every non-GET request is kept verbatim as well: its body is written to
+  `uploads/<api>_<function>.json` in the card's directory and appended to the card's
+  `session.log` (a `METHOD path (n bytes)` line, the body, then a blank line), so the
+  endpoints a real session writes to are recorded in their original shape; `player.json`
+  and `judgement.json` still keep the last record their reads answer with.
 - **Test menu.** Two IC card options: the reader, and the card *vendor* (the Banapass
   vending unit behind the STR board). Enabling the vendor without one hangs the boot on
   E23-01 "IC CARD VENDOR DISCONNECT ERROR" (error code 0x62 from 0x6032ea): keep it off.
+- **IC card reader unit (E07-11).** Past the boot check, the attract-mode unit scan raised
+  E07-11 "IC CARD R/W DISCONNECT(UNIT)": the reader unit (unit 1) was still initializing
+  after 600 ticks, so 0x60308C-0x6030CD registered error code 0x43 (0x44 with the vendor
+  enabled) and parked the task in state 3 (0x6030CD). The success path at 0x60303E marks
+  the unit ready; `WAL_NAMCOES3_IC_PATCH=1` now also writes that path (`ic-unit-ready`:
+  0x60303C `je 0x60309A` -> two NOPs) since the reader is emulated, and `BngRwAttach`'s
+  callback reports status 0 (success, as the reset call and the 64-bit reader's attach do).
+  The boot check then shows `IC CARD R/W CHECK: OK` and runs on to its local network check,
+  where it stalls with the I/O library in its revision query (`state 3`, request pending):
+  the board pushes the revision frame (`jvs.rs`), but this dump's library never consumes it,
+  which is what the E23-02 skip works around.
 - **Auto accelerate.** With the accelerator released the race code (0x663400) sets a kart
   flag (`[car+0x9a]`) that forces full throttle ("auto accel is on!"). The payload turns
   the flag's `je` at 0x66389f into a `jmp` unless `WAL_NAMCOES3_AUTO_ACCEL=1`. Found with a

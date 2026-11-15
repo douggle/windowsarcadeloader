@@ -136,11 +136,15 @@ unsafe extern "system" fn get_cabinet_config(_this: P, out: *mut u8) -> i32 {
         put_str(out, 0, 16, "STANDALONE");
         put_str(out, 16, 16, "ABGN6789012"); // PCB id
         put_str(out, 32, 16, "271013020001"); // dongle serial
-        for (i, ip) in ["192.168.112.1", "192.168.112.1", "192.168.112.11", "255.255.255.0", "192.168.112.1", "192.168.112.1"]
+        // router, auth server, local, mask, gateway, DNS: the cabinet network the loader reports
+        let (ip, mask, gateway) = crate::netlog::cabinet_config();
+        let (ip, mask, gateway) =
+            (crate::netlog::dotted(ip), crate::netlog::dotted(mask), crate::netlog::dotted(gateway));
+        for (i, entry) in [gateway.as_str(), gateway.as_str(), ip.as_str(), mask.as_str(), gateway.as_str(), gateway.as_str()]
             .iter()
             .enumerate()
         {
-            put_str(out, 48 + 16 * i, 16, ip); // router, auth server, local, mask, gateway, DNS
+            put_str(out, 48 + 16 * i, 16, entry);
         }
         put(out, 144, 1i32); // hop count
         put(out, 148, 1u32); // TYPE_FFT

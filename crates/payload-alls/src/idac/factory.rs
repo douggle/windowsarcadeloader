@@ -2,7 +2,7 @@
 //! favourites (pickup), dress up and customization, the avatar, the avatar gacha's tokens,
 //! renaming, the license plate number lottery.
 
-use wal_payload_common::json::Json;
+use crate::Json;
 
 use super::store::{self, arr, merge, obj, pick, val};
 use super::user::FULLTUNE_TICKET;

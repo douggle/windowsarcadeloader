@@ -37,6 +37,24 @@ install_file "target/i686-pc-windows-gnu/$PROFILE/wal_alls.dll" dist/payloads/wa
 install_file "target/x86_64-pc-windows-gnu/$PROFILE/wal_seganu.dll" dist/payloads/wal_seganu64.dll
 install_file "target/x86_64-pc-windows-gnu/$PROFILE/wal-avs-boot.exe" dist/payloads/wal-avs-boot64.exe
 install_file "target/x86_64-pc-windows-gnu/$PROFILE/wal-loader.exe" dist/payloads/wal-loader64.exe
+# the native Windows launcher: it runs the games on Windows itself, no Wine. SDL3's mingw
+# libraries come from SDL's release (the 3.4.x the sdl3 crate's bindings are)
+SDL3_VERSION=3.4.18
+SDL3_DIR=target/sdl3-mingw/SDL3-$SDL3_VERSION
+if [ ! -f "$SDL3_DIR/x86_64-w64-mingw32/lib/libSDL3.dll.a" ]; then
+    echo "SDL3: downloading the mingw development package (SDL $SDL3_VERSION)"
+    mkdir -p target/sdl3-mingw
+    curl -sL -o target/sdl3-mingw/sdl3.zip \
+        "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-devel-$SDL3_VERSION-mingw.zip"
+    (cd target/sdl3-mingw && unzip -q -o sdl3.zip)
+fi
+# sdl3-sys links `SDL3`, which is not in the cross linker's default search path
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-L native=$PWD/$SDL3_DIR/x86_64-w64-mingw32/lib" \
+    cargo build --profile "$PROFILE" -p wal-launcher --target x86_64-pc-windows-gnu
+mkdir -p dist/windows
+install_file "target/x86_64-pc-windows-gnu/$PROFILE/arcade-launcher.exe" dist/windows/arcade-launcher.exe
+install_file "$SDL3_DIR/x86_64-w64-mingw32/bin/SDL3.dll" dist/windows/SDL3.dll
+
 # TMNT's managed input bridge (Mono's C# compiler, .NET 2.0 profile as the game's Unity)
 mcs -target:library -sdk:2 -out:dist/payloads/WAL.DirectInput.dll.tmp tools/tmnt-direct-input/InputBridge.cs
 mv -f dist/payloads/WAL.DirectInput.dll.tmp dist/payloads/WAL.DirectInput.dll

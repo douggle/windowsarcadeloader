@@ -83,14 +83,28 @@ fn encrypt(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Writes `E:\ICF1` and `E:\ICF2` when the dump has none.
+/// The cabinet's AMFS folder: `E:\` under Wine (the drive the profile maps), the game's own
+/// folder on Windows, where the launcher's mapping is a folder rather than a drive letter
+/// (`WAL_ALLS_AMFS`).
+pub(crate) fn amfs() -> String {
+    let dir = std::env::var("WAL_ALLS_AMFS").unwrap_or_default();
+    let dir = dir.trim().trim_end_matches(['\\', '/']);
+    if dir.is_empty() {
+        "E:\\".to_string()
+    } else {
+        format!("{dir}\\")
+    }
+}
+
+/// Writes `ICF1` and `ICF2` on the AMFS when the dump has none.
 pub(crate) fn ensure(cab: &Cabinet) {
-    if std::path::Path::new("E:\\ICF1").exists() {
+    let dir = amfs();
+    if std::path::Path::new(&format!("{dir}ICF1")).exists() {
         return;
     }
     let icf = encrypt(&plain(cab));
-    for path in ["E:\\ICF1", "E:\\ICF2"] {
-        if let Err(e) = std::fs::write(path, &icf) {
+    for path in [format!("{dir}ICF1"), format!("{dir}ICF2")] {
+        if let Err(e) = std::fs::write(&path, &icf) {
             log!("alls: {path}: {e}");
             return;
         }

@@ -3770,11 +3770,22 @@ name = "wal-easrv"
 version = "0.1.0"
 
 [[package]]
+name = "wal-idacd"
+version = "0.1.0"
+dependencies = [
+ "wal-json",
+]
+
+[[package]]
 name = "wal-jojo-text"
 version = "0.1.0"
 dependencies = [
  "anyhow",
 ]
+
+[[package]]
+name = "wal-json"
+version = "0.1.0"
 
 [[package]]
 name = "wal-launcher"
@@ -3792,6 +3803,7 @@ dependencies = [
  "serde",
  "serde_yaml_ng",
  "wal-protocol",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -3802,6 +3814,17 @@ dependencies = [
  "sha2",
  "wal-easrv",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wal-mkdx-card"
+version = "0.1.0"
+
+[[package]]
+name = "wal-mkdx-card-server"
+version = "0.1.0"
+dependencies = [
+ "wal-mkdx-card",
 ]
 
 [[package]]
@@ -3864,6 +3887,7 @@ dependencies = [
  "aes",
  "miniz_oxide 0.8.9",
  "png 0.17.16",
+ "wal-json",
  "wal-protocol",
  "windows-sys 0.61.2",
 ]
@@ -3911,6 +3935,7 @@ dependencies = [
 name = "wal-payload-namcoes3x"
 version = "0.1.0"
 dependencies = [
+ "wal-mkdx-card",
  "wal-payload-common",
  "wal-protocol",
  "windows-sys 0.61.2",

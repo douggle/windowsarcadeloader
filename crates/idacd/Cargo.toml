@@ -1,0 +1,13 @@
+[package]
+name = "wal-idacd"
+description = "Initial D THE ARCADE's game server as a standalone program: the players' cards saved on one machine, every cabinet that points at it sharing them"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "wal-idacd"
+path = "src/main.rs"
+
+[dependencies]
+wal-json = { path = "../json" }

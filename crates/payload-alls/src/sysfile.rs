@@ -9,7 +9,6 @@
 
 use wal_payload_common::log;
 
-const PATH: &str = "E:\\sysfile.dat";
 const SIZE: usize = 0x6000;
 const BLOCK: usize = 512;
 
@@ -35,12 +34,13 @@ fn set(file: &mut [u8], at: usize, copy: usize, offset: usize, value: u8) {
 }
 
 pub(crate) fn apply() {
-    let Ok(mut file) = std::fs::read(PATH) else {
-        log!("alls: no {PATH} yet (amdaemon's first start): DIP switches and free play from the next one");
+    let path = format!("{}sysfile.dat", crate::icf::amfs());
+    let Ok(mut file) = std::fs::read(&path) else {
+        log!("alls: no {path} yet (amdaemon's first start): DIP switches and free play from the next one");
         return;
     };
     if file.len() != SIZE {
-        log!("alls: {PATH}: {} bytes, left as is", file.len());
+        log!("alls: {path}: {} bytes, left as is", file.len());
         return;
     }
     let dipsw = std::env::var("WAL_ALLS_DIPSW").ok().and_then(|v| u8::from_str_radix(v.trim(), 16).ok()).unwrap_or(0x01);
@@ -49,8 +49,8 @@ pub(crate) fn apply() {
     set(&mut file, 0x0000, 0x3000, 10, free_play as u8);
     set(&mut file, 0x2800, 0x5800, 8, dipsw);
     if file != before {
-        if let Err(e) = std::fs::write(PATH, &file) {
-            log!("alls: {PATH}: {e}");
+        if let Err(e) = std::fs::write(&path, &file) {
+            log!("alls: {path}: {e}");
             return;
         }
     }

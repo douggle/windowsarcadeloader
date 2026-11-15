@@ -1,0 +1,13 @@
+[package]
+name = "wal-mkdx-card-server"
+description = "Standalone Mario Kart Arcade GP DX card server: one profile per card, for a card server on another machine"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "mkdx-card-server"
+path = "src/main.rs"
+
+[dependencies]
+wal-mkdx-card = { path = "../mkdx-card" }

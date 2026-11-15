@@ -34,11 +34,21 @@ env:
   WAL_NAMCOES3_FFB_PICKUP: "50"
   # The game's auto-accelerate assist (full throttle while the pedal is released): off.
   WAL_NAMCOES3_AUTO_ACCEL: "0"
+  # No cabinet camera. The boot NamCam check and its 600-tick wait are patched out, so the
+  # camera manager marks the camera absent at once and never opens a device.
+  WAL_NAMCOES3_CAMERA: "0"
   WAL_NAMCOES3_JVS_PORT: COM1,COM3
+  # E23-02 (IC check): this dump's I/O library never consumes the board's revision
+  # reply, so the check's raise is skipped and its task reports success.
+  WAL_NAMCOES3_IC_PATCH: "1"
   # Banapass card server: the cabinet server (HTTPS on 192.168.112.254) is redirected here as
-  # plain HTTP, and the built-in server answers a card with a fully unlocked profile.
-  WAL_NAMCOES3_CARD_SERVER: "127.0.0.1:49200"
-  WAL_NAMCOES3_PROFILE_SERVER: "1"
+  # plain HTTP. The standalone `mkdx-card-server` on douggle.us (a systemd user service, cards in
+  # ~/.local/share/mkdx-cards there) answers each card with its own profile and keeps what the
+  # game uploads, so progress follows the card between machines. Set
+  # WAL_NAMCOES3_PROFILE_SERVER to "1" with `WAL_NAMCOES3_CARD_SERVER=127.0.0.1:49200` instead
+  # to use the server built into the loader.
+  WAL_NAMCOES3_CARD_SERVER: "douggle.us:49200"
+  WAL_NAMCOES3_PROFILE_SERVER: "0"
   WAL_NAMCOES3_PROFILE_NAME: "Unlocked"
   # The card goes in by itself on the game's card screen.
   WAL_NAMCOES3_AUTO_CARD: "1"
@@ -62,22 +72,59 @@ options:
           The card is inserted by itself when the game asks for it ("Card Validation"
           screen). Off: insert it with the Banapass card control.
       - key: WAL_NAMCOES3_PROFILE_SERVER
-        label: Unlocked profile server
+        label: Per-card profile server
         kind: bool
         description: >-
-          Answer a card with a fully unlocked profile (every kart, character and course),
-          from a server built into the loader. Off: the card server address below must
-          point at another server.
+          Answer each card with its own profile from a server built into the loader. A card
+          seen for the first time gets a fully unlocked profile (every kart, character and
+          course); a record the game uploads for a card is kept for that card. Off: the card
+          server address below must point at another server.
       - key: WAL_NAMCOES3_PROFILE_NAME
         label: Player name
         kind: text
-        description: The name of the unlocked profile (32 characters at most).
+        description: >-
+          The name of a profile a card starts with, the first time that card is seen (32
+          characters at most).
+      - key: WAL_NAMCOES3_CARD_DATA
+        label: Card profiles directory
+        kind: text
+        description: >-
+          Where card profiles are kept, one directory per card (empty: the loader's own
+          data directory).
       - key: WAL_NAMCOES3_CARD_SERVER
         label: Card server
         kind: text
         description: >-
           host:port the game's card server requests go to, as plain HTTP (the built-in
           server listens there too).
+  - title: Boot self-tests
+    options:
+      - key: WAL_NAMCOES3_IC_PATCH
+        label: Skip the E23-02 IC check
+        kind: bool
+        description: >-
+          The IC self-test waits for an IC card vendor R/W reply this dump's I/O
+          library never accepts. On: the check's raise is skipped and its task
+          reports success.
+  - title: Cabinet network
+    options:
+      - key: WAL_NAMCOES3_CABINET_IP
+        label: Cabinet IP address
+        kind: text
+        description: >-
+          The address the loader reports for this cabinet's interface (default
+          192.168.112.11). Several instances on one virtual network each need an address of
+          their own on the same subnet.
+      - key: WAL_NAMCOES3_CABINET_MASK
+        label: Subnet mask
+        kind: text
+        description: The interface's subnet mask (default 255.255.255.0).
+      - key: WAL_NAMCOES3_CABINET_GATEWAY
+        label: Gateway
+        kind: text
+        description: >-
+          The router the cabinet network check reads (default: the IP's own subnet, at
+          x.y.z.1).
   - title: Force feedback
     options:
       - key: WAL_NAMCOES3_FFB_MODE
@@ -141,6 +188,24 @@ input:
   stick_as_dpad: false
   # Keyboard steering and pedals reach full travel in half a second.
   keyboard_ramp_ms: 500
+  # A Logitech G29 (PS3 mode, the kernel's evdev driver: SDL's own HIDAPI wheel driver is off
+  # in input.rs). Raw axes, as measured in userprofiles/wheels.yaml: 0 the wheel, 1 the clutch,
+  # 2 the gas, 3 the brake. The pedals rest at full scale and read 0 when pressed, hence the
+  # inverted `-accel` / `-brake`. Share and Options are coin and start, as on the pads, the
+  # paddles (right button4, left button5, behind the wheel) the Item and Mario buttons. Matched
+  # by a case insensitive substring of the SDL name ("Logitech G29 Driving Force Racing Wheel").
+  devices:
+    "G29":
+      player: 1
+      raw: true
+      map:
+        axis0: lx
+        axis2: -accel
+        axis3: -brake
+        button4: b5
+        button5: b2
+        button8: coin
+        button9: start
   gamepad:
     x: b1
     a: b2

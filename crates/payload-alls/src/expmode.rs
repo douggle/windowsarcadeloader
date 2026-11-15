@@ -64,7 +64,7 @@ fn stub(page: usize, resolver: usize) -> Vec<u8> {
 
 unsafe fn readable(p: usize, size: usize) -> bool {
     use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS};
-    if p < 0x10000 || p >= 0x8000_0000_0000 {
+    if p < 0x10000 || (p as u64) >= 0x8000_0000_0000 {
         return false;
     }
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };

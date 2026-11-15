@@ -101,6 +101,26 @@ fn log_open(name: &str) {
     }
 }
 
+/// `E:\...` redirected to the AMFS folder when it is one (`WAL_ALLS_AMFS`, the Windows launcher:
+/// there is no Wine prefix to map a drive letter in, and amdaemon opens its own NVRAM files —
+/// `sysfile.dat`, the app file, `ICF1`/`ICF2` — by that letter: without the drive it fails with
+/// `amSysFileInitEx(). ErrCode -5`).
+fn amfs_path(s: &str) -> Option<String> {
+    if s.len() < 3 || !s.is_char_boundary(3) {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    if !lower.starts_with("e:\\") && !lower.starts_with("e:/") {
+        return None;
+    }
+    let dir = std::env::var("WAL_ALLS_AMFS").ok()?;
+    let dir = dir.trim().trim_end_matches(['\\', '/']).to_string();
+    if dir.is_empty() {
+        return None;
+    }
+    Some(format!("{dir}\\{}", &s[3..]))
+}
+
 type CreateFileW = unsafe extern "system" fn(*const u16, u32, u32, *mut c_void, u32, u32, usize) -> usize;
 type CreateFileA = unsafe extern "system" fn(*const u8, u32, u32, *mut c_void, u32, u32, usize) -> usize;
 
@@ -114,10 +134,16 @@ unsafe extern "system" fn create_file_w(name: *const u16, access: u32, share: u3
         log_open(&s);
     }
     let orig: CreateFileW = unsafe { std::mem::transmute(CREATE_FILE_W.load(Ordering::Relaxed)) };
+    if let Some(path) = amfs_path(&s) {
+        log_open(&s);
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        return unsafe { orig(wide.as_ptr(), access, share, sa, disposition, flags, template) };
+    }
     unsafe { orig(name, access, share, sa, disposition, flags, template) }
 }
 
 unsafe extern "system" fn create_file_a(name: *const u8, access: u32, share: u32, sa: *mut c_void, disposition: u32, flags: u32, template: usize) -> usize {
+    let orig: CreateFileA = unsafe { std::mem::transmute(CREATE_FILE_A.load(Ordering::Relaxed)) };
     if !name.is_null() {
         let s = unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned();
         if let Some(h) = device_of(&s) {
@@ -127,8 +153,13 @@ unsafe extern "system" fn create_file_a(name: *const u8, access: u32, share: u32
         if s.starts_with("\\\\") {
             log_open(&s);
         }
+        if let Some(path) = amfs_path(&s) {
+            log_open(&s);
+            if let Ok(narrow) = std::ffi::CString::new(path) {
+                return unsafe { orig(narrow.as_ptr().cast(), access, share, sa, disposition, flags, template) };
+            }
+        }
     }
-    let orig: CreateFileA = unsafe { std::mem::transmute(CREATE_FILE_A.load(Ordering::Relaxed)) };
     unsafe { orig(name, access, share, sa, disposition, flags, template) }
 }
 

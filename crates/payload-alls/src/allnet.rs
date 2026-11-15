@@ -306,8 +306,28 @@ fn moved(address: *const u8, length: i32) -> Option<[u8; 16]> {
     Some(m)
 }
 
+/// The destinations the cabinet connects to, each once in the log (the first 16): a cabinet that
+/// cannot find its store's LAN install server says here what it was dialling.
+fn traced(address: *const u8, length: i32) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if address.is_null() || length < 16 {
+        return;
+    }
+    let a = unsafe { std::slice::from_raw_parts(address, 16) };
+    if a[0] != 2 {
+        return;
+    }
+    let text = format!("{}.{}.{}.{}:{}", a[4], a[5], a[6], a[7], u16::from_be_bytes([a[2], a[3]]));
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&text) && seen.len() < 16 {
+        log!("net: connect {text}");
+        seen.push(text);
+    }
+}
+
 unsafe extern "system" fn socket_connect(socket: usize, address: *const u8, length: i32) -> i32 {
     let real: unsafe extern "system" fn(usize, *const u8, i32) -> i32 = unsafe { std::mem::transmute(SOCKET_CONNECT.load(Ordering::Relaxed)) };
+    traced(address, length);
     match moved(address, length) {
         Some(m) => unsafe { real(socket, m.as_ptr(), length) },
         None => unsafe { real(socket, address, length) },

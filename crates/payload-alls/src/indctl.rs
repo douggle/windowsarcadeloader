@@ -22,7 +22,7 @@ use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, P
 /// Is `[p, p+size)` committed and accessible? (so writing IndRun's control object can't fault
 /// before a race — and its object — exists).
 unsafe fn committed(p: usize, size: usize) -> bool {
-    if p < 0x10000 || p >= 0x8000_0000_0000 {
+    if p < 0x10000 || (p as u64) >= 0x8000_0000_0000 {
         return false;
     }
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };

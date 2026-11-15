@@ -27,7 +27,7 @@ const RACING: u32 = 4;
 const RESOLVE: usize = 0x756e0;
 
 unsafe fn readable(p: usize, size: usize) -> bool {
-    if p < 0x10000 || p >= 0x8000_0000_0000 {
+    if p < 0x10000 || (p as u64) >= 0x8000_0000_0000 {
         return false;
     }
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -43,7 +43,7 @@ unsafe fn rd_ptr(p: usize) -> Option<usize> {
         return None;
     }
     let v = unsafe { std::ptr::read_volatile(p as *const usize) };
-    (v >= 0x10000 && v < 0x8000_0000_0000).then_some(v)
+    (v >= 0x10000 && (v as u64) < 0x8000_0000_0000).then_some(v)
 }
 
 /// A slot's name where the earlier analysis established it.

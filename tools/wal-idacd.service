@@ -1,0 +1,22 @@
+[Unit]
+Description=Initial D THE ARCADE game server (wal-idacd): the players' Aime cards, one machine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wal-idac
+Group=wal-idac
+# The cabinets' cards: /var/lib/wal-idac/<aime id>.json (StateDirectory creates the directory)
+StateDirectory=wal-idac
+ExecStart=/usr/local/bin/wal-idacd --bind 0.0.0.0:31080 --players /var/lib/wal-idac --api douggle.us:31080
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

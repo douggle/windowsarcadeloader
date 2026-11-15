@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Initial D The Arcade Season 5
+GenericName=Arcade racing game
+Comment=Sega ALLS arcade racing game through the Windows Arcade Loader
+Exec=/home/douggle/windowsarcadeloader/tools/launch-initial-d-season-5.sh
+Path=/home/douggle/windowsarcadeloader
+Icon=/home/douggle/windowsarcadeloader/tools/batocera/icon.png
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=initial;d;arcade;sega;racing;drift;
+StartupNotify=true

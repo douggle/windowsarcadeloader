@@ -14,6 +14,9 @@
 //! * Medal cabinet boards: Medal no Gunman's (`gunman.rs`), Lady Luck's (`satellite.rs`).
 //! * Profile code patches (`WAL_PATCHES`); `WAL_RINGEDGE_CWD`: the game's working directory,
 //!   relative to its own.
+//! * The cabinet link's datagrams (`netlog.rs`): `WAL_RINGEDGE_NETLOG=1` (on when
+//!   `WAL_RINGEDGE_PAIR` is set) logs every datagram the game sends and receives with its
+//!   address, size and first bytes, and each peer the first time.
 
 #![allow(non_snake_case)]
 
@@ -26,6 +29,7 @@ mod happy_playground;
 mod glscale;
 mod gunman;
 mod microtouch;
+mod netlog;
 mod nvasm;
 mod pcp;
 mod rfid;
@@ -73,6 +77,7 @@ pub extern "system" fn DllMain(_module: HINSTANCE, reason: u32, _reserved: *mut 
             serial::install_sink(&ports);
         }
         devices::init();
+        netlog::init();
         cg::init();
         ffb::init();
         card::start_daemon();

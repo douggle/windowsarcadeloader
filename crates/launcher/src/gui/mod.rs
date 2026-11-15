@@ -29,6 +29,11 @@ use bindings::{Captured, Device, Row, RowKind};
 use calibration::{Step, Wizard};
 use capture::InputEvent;
 
+/// The keyboard's Escape key, as the platform names it.
+fn escape_key() -> u16 {
+    crate::platform::key_code("KEY_ESC").unwrap_or(1)
+}
+
 /// `userprofiles/` file of the games' dumps: `<system>/<game>: <folder or SquashFS image>`.
 const GAMEDIRS: &str = "gamedirs.yaml";
 const LOG_LINES: usize = 400;
@@ -522,7 +527,7 @@ impl App {
                         }
                     }
                 }
-                InputEvent::Key(code, true) if code == evdev::KeyCode::KEY_ESC.code() && self.capture.is_some() => {
+                InputEvent::Key(code, true) if code == escape_key() && self.capture.is_some() => {
                     self.capture = None;
                     self.status = "cancelled".into();
                     self.esc_cancel = Some(Instant::now());
@@ -544,7 +549,7 @@ impl App {
     fn captured(&self, c: &Capture, ev: &InputEvent) -> Option<Captured> {
         let threshold = if c.row.kind == RowKind::Analog { 8000 } else { 16000 };
         match (c.device, ev) {
-            (Device::Keyboard, InputEvent::Key(code, true)) if *code != evdev::KeyCode::KEY_ESC.code() => {
+            (Device::Keyboard, InputEvent::Key(code, true)) if *code != escape_key() => {
                 Some(Captured::Key(*code))
             }
             // gamepads in the Gamepad tab, calibrated wheels (their inputs as a gamepad's) in the Wheel tab
@@ -683,6 +688,7 @@ impl App {
             let mut cmd = Command::new(exe);
             // the game stops with the window, even when the GUI is killed or crashes (the
             // launcher stops wine on SIGTERM)
+            #[cfg(unix)]
             unsafe {
                 std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
                     libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);

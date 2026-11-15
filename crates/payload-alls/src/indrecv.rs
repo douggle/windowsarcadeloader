@@ -44,7 +44,7 @@ static LAST_KEY: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Is `[p, p+size)` committed and readable? (tracing foreign pointers can't fault this way)
 unsafe fn readable(p: usize, size: usize) -> bool {
-    if p < 0x10000 || p >= 0x8000_0000_0000 {
+    if p < 0x10000 || (p as u64) >= 0x8000_0000_0000 {
         return false;
     }
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };

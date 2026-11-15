@@ -62,6 +62,11 @@ pub trait System {
     fn program_loader(&self) -> Option<&'static str> {
         None
     }
+    /// The system's own settings of a launch, written in the run directory after its files are
+    /// installed (e.g. a cabinet link's per-machine addresses, before the game starts).
+    fn configure(&self, _profile: &crate::config::Profile, _run_dir: &std::path::Path) -> Result<()> {
+        Ok(())
+    }
 }
 
 pub fn by_name(name: &str) -> Result<Box<dyn System>> {

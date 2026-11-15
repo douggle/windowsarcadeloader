@@ -1,0 +1,9 @@
+[package]
+name = "wal-json"
+description = "A small JSON value (numbers keep their text, objects their key order): shared by the payloads and the standalone game servers"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "wal_json"

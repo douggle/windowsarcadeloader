@@ -1,0 +1,33 @@
+# Initial D THE ARCADE Season 5: cabinet 2 of two cabinets of one store network (the Windows
+# machine, 192.168.1.189).
+#
+# Install it as userprofiles/alls/initial-d-the-arcade-season-5.yaml (merged at every launch), or
+# pass it: arcade-launcher run <dump> --profile <file>.
+#
+# The seat and the store network come from the system DIP switches, which amdaemon matches against
+# the dump's config_seat_* and config_laninstall_* files:
+#   DIP 1 (value 1): the store network's LAN install server (the main cabinet)
+#   DIP 2 (value 2): the SWDC cabinet's Aime reader (837-15396)
+#   DIP 3 (value 4): single seat (a store of one cabinet, its address .5)
+#   DIP 4-6 (mask 28): the seat of a multi-cabinet store, 0 seat 1, 8 seat 2, 16 seat 3, 24 seat 4
+# 0x0A = Aime reader + seat 2: not the LAN install server, and the location router is cabinet 1
+# (192.168.1.127), which serves the install. Alone it is 0x07 (DIP 3 as well); 0x06 without DIP 1
+# makes a lone cabinet a LAN install client, which fails the single-seat setting with error 3002.
+env:
+  WAL_ALLS_DIPSW: "0A"
+  # the cabinet's address as the game and amdaemon see their adapter (the payload's iphlpapi),
+  # and the shop's router: this machine's real address, so the packets between the two cabinets
+  # come from and go to where both of them believe they are
+  WAL_ALLS_SUBNET: 192.168.1.0
+  WAL_ALLS_HOST: "189"
+  # the store's location router: cabinet 1, the LAN install server (192.168.1.127). In a real store
+  # that is the shop's router, which relays the LAN install; here the cabinet that serves it is
+  # cabinet 1, and amdaemon's seat 2 config talks to the location router directly
+  # ("use_location_router" / "location_router_directly": "allow")
+  WAL_ALLS_ROUTER: "127"
+  # the cards: the game's title API answered by wal-idacd on douggle.us (40.160.55.11), its
+  # address rather than its name (the payload answers every name with this cabinet's own network,
+  # and a name as the API base made the game post to the router instead: error 6503). The boot's
+  # Alive/Get and Boot/GetConfigData come from it too, so the game does not start while the server
+  # is down; remove this line to play on this cabinet's own cards instead.
+  WAL_ALLS_TITLE_HOST: http://40.160.55.11:31080/310/

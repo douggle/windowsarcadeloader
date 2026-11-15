@@ -1,0 +1,15 @@
+# Initial D THE ARCADE Season 5: the cards saved by the game server on douggle.us, so every
+# cabinet that points at it shares them (the server: dist/wal-idacd, docs/idac-server.md).
+#
+# Pass this layer after the cabinet's own:
+#   arcade-launcher.exe run "<the dump>" --profile link\initial-d-the-arcade-season-5-cab2.yaml --profile link\remote-cards.yaml
+#
+# The server must answer with the game's API base as well (`wal-idacd --api 40.160.55.11:31080`):
+# this line only moves the boot's requests (`Alive/Get`, `Boot/GetConfigData`); without `--api` the
+# game falls back to this cabinet's own payload and the cards stay local.
+#
+# Use the server's address, not its name: the payload answers *every* DNS name a game asks with the
+# cabinet's own network, and a name that `wal-idacd` hands back as the API base made the game post
+# to the router instead (error 6503). An address needs no lookup.
+env:
+  WAL_ALLS_TITLE_HOST: http://40.160.55.11:31080/310/

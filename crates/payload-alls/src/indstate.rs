@@ -26,7 +26,7 @@ type FindCarStateInfo = unsafe extern "system" fn(*mut u8, i32) -> *mut u8;
 
 unsafe fn readable(p: usize, size: usize) -> bool {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery};
-    if p < 0x10000 || p >= 0x8000_0000_0000 {
+    if p < 0x10000 || (p as u64) >= 0x8000_0000_0000 {
         return false;
     }
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -42,7 +42,7 @@ unsafe fn rd_ptr(p: usize) -> Option<usize> {
         return None;
     }
     let v = unsafe { std::ptr::read_volatile(p as *const usize) };
-    (v >= 0x10000 && v < 0x8000_0000_0000).then_some(v)
+    (v >= 0x10000 && (v as u64) < 0x8000_0000_0000).then_some(v)
 }
 
 /// The race state `+0x668` (`[[[*(base+0x21c720)]+8]][+8]+0x668`), the chain the payload's state
