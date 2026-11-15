@@ -4,6 +4,9 @@
 //! arcade sticks, serves them over TCP to the payload DLL running inside the game, and
 //! runs the game with a wine runner.
 
+// the cabinet's camera capture is the Linux side's (V4L2): the Windows build has no backend
+#[cfg(unix)]
+mod camera;
 mod config;
 mod gui;
 mod input;
@@ -56,7 +59,7 @@ mod wine;
 use std::process::Command;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -85,6 +88,9 @@ usage:
       gamescope screen size, else 1920x1080). Both for background test runs.
   arcade-launcher input-test [<dump> | <gameid>] [--root DIR]
       Print the virtual arcade sticks while you press buttons.
+  arcade-launcher camera-test [<dump> | <gameid>] [--root DIR]
+      Print the profile's camera frames (profile `camera`) for three seconds: the frames the
+      game's payload is given.
   arcade-launcher show <dump> | <gameid> [--root DIR]
       Print the merged profile.
   arcade-launcher prepare <dump> | <gameid> [--root DIR] [--profile FILE]...
@@ -124,7 +130,7 @@ fn parse_args() -> Result<Args> {
     }
     let mut positional = positional.into_iter();
     match positional.next() {
-        Some(c) if ["run", "input-test", "show", "prepare", "gui"].contains(&c.as_str()) => {
+        Some(c) if ["run", "input-test", "camera-test", "show", "prepare", "gui"].contains(&c.as_str()) => {
             args.command = c;
             args.profile = positional.next();
         }
@@ -176,6 +182,7 @@ fn real_main() -> Result<()> {
             };
             input_test(&profile)
         }
+        "camera-test" => camera_test(&load()?),
         _ => {
             let script = args.script.as_deref().map(script::Script::load).transpose()?;
             let opts = RunOptions { dry_run: args.dry_run, no_input: args.no_input, headless: args.headless };
@@ -190,6 +197,36 @@ fn real_main() -> Result<()> {
             run(&profile, &opts, script)
         }
     }
+}
+
+/// `camera-test`: the profile's camera frames, for three seconds.
+#[cfg(not(unix))]
+fn camera_test(_profile: &Profile) -> Result<()> {
+    bail!("the camera is captured on the Linux side (V4L2): this build has no camera capture")
+}
+
+#[cfg(unix)]
+fn camera_test(profile: &Profile) -> Result<()> {
+    if !profile.camera.enabled {
+        bail!("{}: no camera (the profile's `camera.enabled`)", profile.id);
+    }
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counter = frames.clone();
+    camera::start(&profile.camera, move |width, height, rgb| {
+        let count = counter.fetch_add(1, Ordering::Relaxed);
+        if count < 3 || count % 30 == 0 {
+            let sum: u64 = rgb.iter().step_by(4).map(|b| *b as u64).sum();
+            let mean = sum / (rgb.len() / 4).max(1) as u64;
+            println!("camera: frame {count}: {width}x{height} {} bytes, mean red {mean}", rgb.len());
+        }
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    let total = frames.load(Ordering::Relaxed);
+    if total == 0 {
+        bail!("no frame in 3 s");
+    }
+    eprintln!("camera: {total} frames in 3 s");
+    Ok(())
 }
 
 fn stop_flag() -> Result<Arc<AtomicBool>> {
@@ -703,6 +740,16 @@ fn run(profile: &Profile, opts: &RunOptions, script: Option<script::Script>) -> 
 
     let stop = stop_flag()?;
     let server = server::Server::start(profile.port)?;
+    // the cabinet's camera (`camera`): captured here, sent to the game's payload
+    #[cfg(unix)]
+    if profile.camera.enabled && !opts.no_input {
+        let sender = server.camera_sender();
+        camera::start(&profile.camera, move |width, height, frame| sender.send(width, height, frame));
+    }
+    #[cfg(not(unix))]
+    if profile.camera.enabled && !opts.no_input {
+        eprintln!("camera: the profile asks for the camera, but capture is the Linux side's (V4L2): no frames from this build");
+    }
     let mut hub = input::Hub::new(profile)?;
     hub.border = border.map(|b| (b, [screen.0, screen.1]));
     for helper in &profile.pre_launch {

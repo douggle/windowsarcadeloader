@@ -1790,19 +1790,29 @@ impl App {
         ui.horizontal(|ui| {
             let Some(w) = &mut self.wizard else { return };
             match step {
-                Step::Done => done = ui.button(egui::RichText::new("Save").strong()).clicked(),
+                Step::Done => {
+                    done = ui.button(egui::RichText::new("Save").strong()).clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space))
+                }
                 Step::Button(_) => {
                     if ui.button("Skip").clicked() {
                         w.skip();
                     }
                 }
                 Step::Start => {
-                    if ui.button("Next").clicked() {
+                    // the centre step measures nothing (it only records where the axes rest), so
+                    // anything in the window goes on from it: the button, a press anywhere in the
+                    // window, or Enter/Space, which is what makes it usable when the button's
+                    // click does not land
+                    let next = ui.button("Next").clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+                    if next || ui.input(|i| i.pointer.any_click()) {
                         w.next();
                     }
                 }
                 _ => {
-                    if ui.button("Next").clicked() {
+                    // Enter is the button: the wizard stays usable if a click does not land
+                    if ui.button("Next").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         w.next();
                     }
                     if ui.button("Skip").clicked() {
