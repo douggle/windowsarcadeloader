@@ -1,0 +1,20 @@
+# Mario Kart Arcade GP DX on this PC (cabinet 2, the Windows machine).
+#
+# 1. No pre-launch helper.
+# systemprofiles/namcoes3/mario-kart-arcade-gp-dx.yaml runs PreprocessAmAuth.exe before the game.
+# The 32-bit helper stops on `ERROR : INI file writing failed. key = mode` writing
+# `.\AMCUS\AMConfig.ini` here (the file and its folder are writable: the same write through
+# WritePrivateProfileString succeeds from 64-bit PowerShell), then exits 1 and the launch ends.
+# The game starts without it.
+#
+# 2. NamCam off.
+# The camera is captured on the Linux side: the launcher opens it through V4L2 and sends each
+# frame to the payload's Media Foundation device (wal_namcoes3.dll). The Windows launcher has no
+# capture path, so with the camera on nothing reaches that device: the boot check polls its
+# camera state for ~600 frames and raises 0x47 ("namcam error"), and the camera never
+# initialises. Off, the payload leaves Media Foundation alone and the profile patches that check
+# (and its wait) out, so the camera is simply absent and the game carries on without the photos.
+pre_launch: []
+
+env:
+  WAL_NAMCOES3_CAMERA: "0"

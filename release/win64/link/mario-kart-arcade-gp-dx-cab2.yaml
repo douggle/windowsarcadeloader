@@ -1,0 +1,17 @@
+# Mario Kart Arcade GP DX: cabinet 2 (the Windows machine, 192.168.1.189).
+#
+# The NamCam is captured on the Linux side: the launcher opens the camera through V4L2 and sends
+# every frame to the payload's Media Foundation device (`wal_namcoes3.dll`). The Windows launcher
+# has no capture path at all, so with the camera on nothing ever reaches that device and the
+# game's boot check polls its camera state for ~600 frames and then raises 0x47 ("namcam error"):
+# the camera never initialises.
+#
+# Off, the payload leaves Wine's empty Media Foundation alone and the profile patches the boot
+# NamCam check (and its 600-frame wait) out, so the camera manager marks the camera absent at once
+# and the game carries on without it. The photo feature is gone; everything else — races, cards,
+# force feedback — is unaffected.
+#
+# Install it as userprofiles/namcoes3/mario-kart-arcade-gp-dx.yaml (merged at every launch), or
+# pass it: arcade-launcher.exe run "<the dump>" --profile link\mario-kart-arcade-gp-dx-cab2.yaml
+env:
+  WAL_NAMCOES3_CAMERA: "0"
