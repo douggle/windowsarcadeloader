@@ -1,5 +1,6 @@
 //! `WAL_D3D11_MAX_FPS=<n>`: `Present` waits so that frames come at most `n` per second, the
-//! Direct3D 11 counterpart of `WAL_D3D9_MAX_FPS` (`screenshot.rs`).
+//! Direct3D 11 counterpart of `WAL_D3D9_MAX_FPS` (`screenshot.rs`). `n` may be fractional: an
+//! arcade display's 59.94 (`WAL_D3D11_MAX_FPS=59.94`), not only a whole number of frames.
 //!
 //! A game whose speed follows its frame rate runs as fast as the display presents: Initial D
 //! ARCADE STAGE Zero Ver.2 on a 144 Hz panel ran 2.4x too fast. DXVK's own limiters
@@ -26,12 +27,12 @@ static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
 pub fn init() {
     let Some(fps) = std::env::var("WAL_D3D11_MAX_FPS")
         .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .filter(|fps| (1..=1000).contains(fps))
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|fps| fps.is_finite() && (0.1..=1000.0).contains(fps))
     else {
         return;
     };
-    FRAME.store((1_000_000_000 / u64::from(fps)).max(1), Ordering::Relaxed);
+    FRAME.store((1e9 / fps).round().max(1.0) as u64, Ordering::Relaxed);
     crate::border_d3d11::register(pace);
     if std::env::var("WAL_D3D11_TRACE").is_ok_and(|v| v.trim() == "1") {
         TRACE.store(1, Ordering::Relaxed);
@@ -67,7 +68,7 @@ fn pace(_swap: *mut c_void) {
         *frames += 1;
         if since.elapsed() >= Duration::from_secs(1) {
             let fps = f64::from(*frames) / since.elapsed().as_secs_f64();
-            log!("d3d11: {fps:.0} frames per second presented");
+            log!("d3d11: {fps:.1} frames per second presented");
             *traced = Some((Instant::now(), 0));
         }
     }
