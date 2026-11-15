@@ -1,0 +1,19 @@
+# Initial D Arcade Stage 8 Infinity: cabinet 2 of two linked cabinets.
+#
+# This machine is 192.168.1.189, its pair 192.168.1.127 (see initial-d-arcade-stage-8-cab1.yaml
+# on the other machine). Install it as userprofiles/ringedge/initial-d-arcade-stage-8.yaml, which
+# the launcher merges at every launch, or pass it: arcade-launcher run <dump> --profile <file>.
+#
+# At each launch the launcher writes the pair in its run directory's initialD.ini:
+#   [ Network ]     PAIR_CABINET_ADDR = 192.168.1.127
+#   [ Assignments ] USE_SERVER_BOX    = 0
+#   [ Assignments ] SEAT_NUMBER       = A2
+env:
+  # the game's own network: its network check, ALL.Net authentication and the in-shop network
+  # (the cabinet link). The profile's default skips all of it, and a cabinet cannot link without
+  # it: the game performs its network init and reports this machine's adapter.
+  WAL_RINGEDGE_OFFLINE: "0"
+  # the other cabinet's address: the game's offline pair mode (each cabinet has the other's)
+  WAL_RINGEDGE_PAIR: 192.168.1.127
+  # this cabinet's seat of the pair: the left cabinet A1, the right one A2
+  WAL_RINGEDGE_SEAT: A2
