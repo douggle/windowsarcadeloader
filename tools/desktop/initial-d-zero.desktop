@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Initial D ARCADE STAGE Zero Ver.2
+GenericName=Arcade cabinet
+Comment=Launch the cabinet: Aime cards, the store's top ten, 59.94 frames per second
+Exec=/home/douggle/windowsarcadeloader/tools/launch-zero.sh
+Path=/home/douggle/windowsarcadeloader
+Icon=/home/douggle/windowsarcadeloader/tools/batocera/icon.png
+Terminal=false
+StartupNotify=false
+Categories=Game;

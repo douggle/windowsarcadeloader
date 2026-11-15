@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Initial D THE ARCADE Season 5
+GenericName=Arcade cabinet
+Comment=Launch the cabinet: LAN install server, Aime reader, cards on douggle.us
+Exec=/home/douggle/windowsarcadeloader/tools/launch-idac5.sh
+Path=/home/douggle/windowsarcadeloader
+Icon=/home/douggle/windowsarcadeloader/tools/batocera/icon.png
+Terminal=false
+StartupNotify=false
+Categories=Game;
