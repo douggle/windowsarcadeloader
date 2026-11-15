@@ -39,8 +39,11 @@ use std::sync::Mutex;
 use crate::Json;
 use crate::log;
 
-/// The store name shown with the players (ALL.Net's place name).
-const STORE_NAME: &str = "WindowsArcadeLoader";
+/// The store name shown with the players (ALL.Net's place name): `WAL_ALLS_STORE_NAME`, the
+/// payload's own name by default (`crate::store_name`).
+pub(crate) fn store_name() -> &'static str {
+    crate::store_name()
+}
 
 /// One request.
 struct Ctx<'a> {
@@ -350,7 +353,7 @@ fn team(ctx: &Ctx, endpoint: &str) -> Option<Json> {
                 .with("weekly_bonus", 0u32)
                 .with("order", 0u32)
                 .with("country", ctx.header_num("a_country"))
-                .with("store_name", STORE_NAME)
+                .with("store_name", store_name())
                 .with("team_info_list", vec![Json::obj().with("username", name).with("action_id", 2u32)]);
             ok().with("team_info", info).with("league_info", league()).with("auto_invite_flag", store::val(ctx.body, "auto_invite_flag", 0i64))
         }

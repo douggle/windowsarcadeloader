@@ -15,8 +15,8 @@ use super::store::{self, Store, arr, bytes, hex, obj, unhex};
 
 mod v2;
 
-/// The store name in the top ten's rows.
-const STORE_NAME: &[u8] = b"WindowsArcadeLoader";
+/// The store name in the top ten's rows (`WAL_ALLS_STORE_NAME`, `crate::store_name()`): the
+/// payload's own name by default, cut to the row's fixed 0x2b-byte field.
 
 /// Request payload lengths by code (minime's `msgLen`s, header excluded).
 const REQUESTS: [(u16, usize, &str); 51] = [
@@ -734,7 +734,7 @@ fn top_ten_as(p: &[u8], count: usize, routes_at: usize, times_at: usize, players
             if let Some(team) = team {
                 out.text(inner + 0x28, &team_name(team), 0x1f);
             }
-            out.text(inner + 0x48, STORE_NAME, 0x2b);
+            out.text(inner + 0x48, crate::store_name().as_bytes(), 0x2b);
         }
         courses += 1;
     }

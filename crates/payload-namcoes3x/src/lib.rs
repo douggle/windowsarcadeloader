@@ -387,10 +387,15 @@ unsafe fn patch_mkdx_str_check() {
 
 /// The boot self-test waits for the cabinet's NamCam to become ready and, after 600 ticks
 /// with the camera still in its "waiting" state, raises E??=0x47 and halts on the error
-/// screen. A cabinet driven without a camera never gets there. At 0x602C63 the check is
-/// `cmp dword [esi+0x48],1 / jne 0x602C77`; the jump skips the raise when the camera is not
-/// waiting. Forcing it (`jne` -> `jmp`) leaves the camera in state 3 ("no camera") and the
-/// boot continues without the NamCam.
+/// screen. At 0x602C63 the check is `cmp dword [esi+0x48],1 / jne 0x602C77`; the jump skips
+/// the raise when the camera is not waiting. Forcing it (`jne` -> `jmp`) leaves the camera in
+/// state 3 ("no camera") and the boot continues without the NamCam.
+///
+/// Not yet removable: with the emulated camera in place the game does create its source reader
+/// (0x00871960, after the symbolic-link attribute), allocates its frame buffer and stops
+/// retrying, but never asks the reader for a frame and the camera object stays in its initial
+/// "waiting" state. At the 600-tick deadline that reaches this raise, and the game dies in its
+/// own error path about 100 s after the reader appears.
 unsafe fn patch_mkdx_namcam_check() {
     let Some(version) = game_version() else { return; };
     let base = game_base();

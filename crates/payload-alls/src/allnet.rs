@@ -109,7 +109,9 @@ fn power_on(req: &[(String, String)]) -> String {
     // `{router}:10000`, its game server's address)
     let title_host = std::env::var("WAL_ALLS_TITLE_HOST").map_or(host.clone(), |h| h.trim().replace("{router}", &host));
     let mut resp = format!("stat=1&uri={}&host={title_host}&place_id=0123", uri.trim());
-    resp += "&name=WindowsArcadeLoader&nickname=WAL&region0=1&region_name0=W&region_name1=X&region_name2=Y&region_name3=Z&setting=1";
+    // the store's name as ALL.Net reports it (`WAL_ALLS_STORE_NAME`): what the card and the
+    // cabinet screens show
+    resp += &format!("&name={}&nickname=WAL&region0=1&region_name0=W&region_name1=X&region_name2=Y&region_name3=Z&setting=1", crate::store_name());
     let (y, mo, d, h, mi, s) = utc_now();
     if format.starts_with('3') {
         resp += &format!("&country=JPN&allnet_id=123&client_timezone=+0900&utc_time={y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z&res_ver=3&token={}", value(req, "token"));

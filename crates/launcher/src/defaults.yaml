@@ -187,6 +187,16 @@ controls:
 # Batocera (/userdata/saves: the same save data as games started from EmulationStation).
 squashfs_saves: saves
 
+# The cabinet's camera (Mario Kart GP DX's NamCam): captured on the Linux side (V4L2, no Wine
+# capture device involved) and sent to the payload, whose Media Foundation device hands the
+# frames to the game. `device`: /dev/videoN or part of the device's name ("1080P Pro Stream").
+camera:
+  enabled: false
+  device: ""
+  width: 640
+  height: 480
+  fps: 30
+
 # TCP port of the input server the payload connects to.
 port: 33700
 

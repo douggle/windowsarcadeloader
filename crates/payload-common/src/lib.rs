@@ -237,6 +237,7 @@ fn read_loop(stream: &mut TcpStream) {
             }
             Message::Hello { version, name } => log!("launcher hello: {name} v{version}"),
             Message::Touch(points) => *TOUCHES.lock().unwrap() = points,
+            Message::Camera(chunk) => camera_chunk(chunk),
             Message::Output(_) | Message::Relaunch { .. } => {}
         }
     }
@@ -244,6 +245,50 @@ fn read_loop(stream: &mut TcpStream) {
 
 /// The launcher's latest touch points (`Message::Touch`).
 static TOUCHES: std::sync::Mutex<Vec<(u16, u16)>> = std::sync::Mutex::new(Vec::new());
+
+/// Where the launcher's camera frames go (the system's camera emulation):
+/// `(width, height, RGB32, top row first)`.
+static CAMERA_SINK: std::sync::Mutex<Option<fn(u32, u32, &[u8])>> = std::sync::Mutex::new(None);
+
+/// The frame being received: `(seq, bytes so far, received)`.
+static CAMERA_FRAME: std::sync::Mutex<Option<(u32, Vec<u8>, usize)>> = std::sync::Mutex::new(None);
+
+/// Registers the sink of the launcher's camera frames (profile `camera`: the launcher captures
+/// on the Linux side, the payload hands the frames to the game).
+pub fn set_camera_sink(sink: fn(u32, u32, &[u8])) {
+    *CAMERA_SINK.lock().unwrap() = Some(sink);
+}
+
+/// One chunk of a camera frame: the frame is assembled from its chunks, then given to the sink.
+fn camera_chunk(chunk: wal_protocol::CameraChunk) {
+    let Some(sink) = *CAMERA_SINK.lock().unwrap() else { return };
+    let total = chunk.total as usize;
+    let start = chunk.offset as usize;
+    let fits = start + chunk.data.len() <= total;
+    let mut state = CAMERA_FRAME.lock().unwrap();
+    let complete = match state.as_mut() {
+        Some((seq, buffer, received)) if *seq == chunk.seq && buffer.len() == total && fits => {
+            buffer[start..start + chunk.data.len()].copy_from_slice(&chunk.data);
+            *received += chunk.data.len();
+            *received == total
+        }
+        _ => {
+            let mut buffer = vec![0u8; total];
+            if fits {
+                buffer[start..start + chunk.data.len()].copy_from_slice(&chunk.data);
+            }
+            *state = Some((chunk.seq, buffer, chunk.data.len()));
+            chunk.data.len() == total
+        }
+    };
+    if complete {
+        let frame = state.take().map(|(_, buffer, _)| buffer);
+        drop(state);
+        if let Some(frame) = frame {
+            sink(chunk.width as u32, chunk.height as u32, &frame);
+        }
+    }
+}
 
 /// The fingers on the player's touch surface (the profile's `input.touch`): (x, y), 0 (left /
 /// top) to 65535; empty without one.

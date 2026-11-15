@@ -53,6 +53,8 @@ pub(crate) fn mark_ready() {
         // kept open for the game's life (its existence is the signal)
         let h = unsafe { CreateEventW(std::ptr::null(), 1, 1, name.as_ptr()) };
         log!("idz: configuration loaded, cards accepted{}", if h.is_null() { " (no event)" } else { "" });
+        // the store name the top ten's rows carry (`WAL_ALLS_STORE_NAME`)
+        log!("idz: store name {}", crate::store_name());
     });
 }
 
@@ -87,6 +89,13 @@ pub(crate) fn hold_start() {
         for p in players.iter_mut() {
             p.0 &= !0x80;
         }
+    }
+    // `WAL_ALLS_IDZ_HOLD_START=0`: the start switch is left alone whatever the game server
+    // does (the dialog the game opens before its configuration loads — the wheel's centring —
+    // then answers to start)
+    if std::env::var("WAL_ALLS_IDZ_HOLD_START").is_ok_and(|v| v.trim() == "0") {
+        log!("idz: start button not held (WAL_ALLS_IDZ_HOLD_START=0)");
+        return;
     }
     wal_payload_common::jvs_board::set_switches_hook(hold);
 }

@@ -235,6 +235,44 @@ pub enum Message {
     /// touchscreen, profile `input.touch`), each (x, y) from 0 (left / top) to 65535, at most
     /// [`MAX_TOUCHES`]; sent on change (empty: none).
     Touch(Vec<(u16, u16)>),
+    /// Launcher -> game: one chunk of a camera frame (profile `camera`), RGB32.
+    Camera(CameraChunk),
+}
+
+/// A piece of one camera frame, RGB32, top row first, rows of `width * 4` bytes.
+///
+/// The wire format's length is 16 bits, so a frame travels in several chunks: each carries the
+/// frame's `seq`, its `offset` into the frame's `total` bytes, and the frame's size. The chunks
+/// of one frame arrive in order; a new `seq` starts a new frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameraChunk {
+    pub seq: u32,
+    pub width: u16,
+    pub height: u16,
+    pub offset: u32,
+    pub total: u32,
+    pub data: Vec<u8>,
+}
+
+/// The most frame bytes one [`Message::Camera`] carries (the header's 16-bit length, less the
+/// chunk's own fields and room to spare).
+pub const MAX_CAMERA_CHUNK: usize = 60_000;
+
+/// Splits a camera frame into the chunks [`Message::Camera`] carries.
+pub fn camera_chunks(seq: u32, width: u16, height: u16, frame: &[u8]) -> Vec<CameraChunk> {
+    let total = frame.len() as u32;
+    frame
+        .chunks(MAX_CAMERA_CHUNK)
+        .enumerate()
+        .map(|(i, part)| CameraChunk {
+            seq,
+            width,
+            height,
+            offset: (i * MAX_CAMERA_CHUNK) as u32,
+            total,
+            data: part.to_vec(),
+        })
+        .collect()
 }
 
 /// The touch points a [`Message::Touch`] carries at most.
@@ -245,6 +283,7 @@ const KIND_INPUT: u8 = 2;
 const KIND_OUTPUT: u8 = 3;
 const KIND_RELAUNCH: u8 = 4;
 const KIND_TOUCH: u8 = 5;
+const KIND_CAMERA: u8 = 6;
 
 impl Message {
     pub fn encode(&self) -> Vec<u8> {
@@ -263,6 +302,15 @@ impl Message {
             }
             Message::Relaunch { args } => (KIND_RELAUNCH, args.as_bytes().to_vec()),
             Message::Touch(points) => (KIND_TOUCH, points.iter().take(MAX_TOUCHES).flat_map(|(x, y)| [x.to_le_bytes(), y.to_le_bytes()].concat()).collect()),
+            Message::Camera(chunk) => {
+                let mut p = chunk.seq.to_le_bytes().to_vec();
+                p.extend_from_slice(&chunk.width.to_le_bytes());
+                p.extend_from_slice(&chunk.height.to_le_bytes());
+                p.extend_from_slice(&chunk.offset.to_le_bytes());
+                p.extend_from_slice(&chunk.total.to_le_bytes());
+                p.extend_from_slice(&chunk.data);
+                (KIND_CAMERA, p)
+            }
         };
         let mut out = Vec::with_capacity(4 + payload.len());
         out.push(kind);
@@ -289,6 +337,14 @@ impl Message {
             KIND_TOUCH => Some(Message::Touch(
                 payload.chunks_exact(4).take(MAX_TOUCHES).map(|c| (u16::from_le_bytes([c[0], c[1]]), u16::from_le_bytes([c[2], c[3]]))).collect(),
             )),
+            KIND_CAMERA if payload.len() >= 16 => Some(Message::Camera(CameraChunk {
+                seq: u32::from_le_bytes(payload[0..4].try_into().unwrap()),
+                width: u16::from_le_bytes([payload[4], payload[5]]),
+                height: u16::from_le_bytes([payload[6], payload[7]]),
+                offset: u32::from_le_bytes(payload[8..12].try_into().unwrap()),
+                total: u32::from_le_bytes(payload[12..16].try_into().unwrap()),
+                data: payload[16..].to_vec(),
+            })),
             _ => None,
         }
     }
@@ -329,9 +385,30 @@ mod tests {
             Message::Relaunch { args: "-skiplogos -s levels\\metro\\metro.map 3 7".into() },
             Message::Touch(vec![(0, 65535), (32768, 100)]),
             Message::Touch(vec![]),
+            Message::Camera(CameraChunk { seq: 7, width: 640, height: 480, offset: 0, total: 3, data: vec![1, 2, 3] }),
         ] {
             let bytes = msg.encode();
             assert_eq!(Message::read_from(&mut bytes.as_slice()).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn camera_chunks_cover_the_frame() {
+        let frame: Vec<u8> = (0..(MAX_CAMERA_CHUNK * 2 + 17)).map(|i| i as u8).collect();
+        let chunks = camera_chunks(3, 640, 480, &frame);
+        assert_eq!(chunks.len(), 3);
+        // reassembled, the chunks give the frame back
+        let mut rebuilt = vec![0u8; frame.len()];
+        for c in &chunks {
+            assert_eq!(c.seq, 3);
+            assert_eq!(c.total as usize, frame.len());
+            assert!(c.offset as usize + c.data.len() <= frame.len());
+            rebuilt[c.offset as usize..c.offset as usize + c.data.len()].copy_from_slice(&c.data);
+        }
+        assert_eq!(rebuilt, frame);
+        // each chunk fits the wire format's 16-bit length
+        for c in chunks {
+            assert!(Message::Camera(c).encode().len() <= u16::MAX as usize + 4);
         }
     }
 

@@ -14,6 +14,9 @@
 # is the cabinet the second seat links with. (Alone, 0x07 = the same plus DIP 3; 0x06 without DIP 1
 # makes it a LAN install client, which fails the single-seat setting with error 3002.)
 env:
+  # the store name the card and the rankings show (ALL.Net's place name: the payload's
+  # WAL_ALLS_STORE_NAME, WindowsArcadeLoader by default)
+  WAL_ALLS_STORE_NAME: Dougs Spot
   WAL_ALLS_DIPSW: "03"
   # the cabinet's address as the game and amdaemon see their adapter (the payload's iphlpapi),
   # and the shop's router: this machine's real address, so the packets between the two cabinets

@@ -88,6 +88,7 @@ pub struct Profile {
     pub squashfs_saves: PathBuf,
     pub port: u16,
     pub input: InputConfig,
+    pub camera: CameraConfig,
 
     /// Game executable, Windows path (`Z:\...`), from the dump's `.windowsloader` file.
     /// Empty when the profile was loaded by id (`show`, `input-test`).
@@ -105,6 +106,20 @@ pub struct Profile {
     /// Files merged, in order.
     #[serde(skip)]
     pub sources: Vec<PathBuf>,
+}
+
+/// The cabinet's camera (Mario Kart's NamCam), captured on the Linux side and sent to the
+/// payload: the frames the game's Media Foundation device hands out.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraConfig {
+    pub enabled: bool,
+    /// `/dev/videoN`, or part of the device's name ("1080P Pro Stream").
+    pub device: String,
+    /// The frame the game is given, RGB32.
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[derive(Debug, Deserialize)]

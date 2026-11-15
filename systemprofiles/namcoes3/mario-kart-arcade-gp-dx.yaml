@@ -14,6 +14,16 @@ drives:
   f: F
   g: G
 
+# The cabinet's NamCam (the players' photos), from a real USB camera: the launcher captures it on
+# the Linux side (V4L2) and sends each frame to the payload, whose Media Foundation device hands
+# it to the game. A camera by part of its name, else a /dev/videoN.
+camera:
+  enabled: true
+  device: "1080P Pro Stream"
+  width: 640
+  height: 480
+  fps: 30
+
 env:
   WAL_WINDOW_POPUP: "1"
   WAL_WINDOW_SIZE: screen
@@ -34,9 +44,11 @@ env:
   WAL_NAMCOES3_FFB_PICKUP: "50"
   # The game's auto-accelerate assist (full throttle while the pedal is released): off.
   WAL_NAMCOES3_AUTO_ACCEL: "0"
-  # No cabinet camera. The boot NamCam check and its 600-tick wait are patched out, so the
-  # camera manager marks the camera absent at once and never opens a device.
-  WAL_NAMCOES3_CAMERA: "0"
+  # The cabinet's NamCam is emulated: the frames come from the launcher's camera (`camera`
+  # above, V4L2 on the Linux side), not from Wine's empty Media Foundation. "0": no camera,
+  # with the boot NamCam check and its 600-tick wait patched out (the camera manager then marks
+  # the camera absent at once and never opens a device).
+  WAL_NAMCOES3_CAMERA: "1"
   WAL_NAMCOES3_JVS_PORT: COM1,COM3
   # E23-02 (IC check): this dump's I/O library never consumes the board's revision
   # reply, so the check's raise is skipped and its task reports success.

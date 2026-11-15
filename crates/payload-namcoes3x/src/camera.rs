@@ -6,13 +6,18 @@
 //! ~600 frames and raises E??=0x47 ("namcam error") on the error screen.
 //!
 //! This module supplies that device. The game executable's two imports are hooked: the first
-//! returns one [`Activate`] object, the second a [`Reader`] delivering RGB32 samples. The
-//! frames themselves come from the host camera through Wine's DirectShow (`qcap`, V4L2): a
-//! capture filter is connected to a SampleGrabber whose callback keeps the newest frame.
+//! returns one [`Activate`] object, the second a [`Reader`] delivering RGB32 samples.
 //!
-//! `WAL_NAMCOES3_CAMERA=0` leaves the game on Wine's (empty) Media Foundation;
-//! `WAL_NAMCOES3_CAMERA_DEVICE` picks the camera by a part of its name (default: the first one
-//! that is not a Rift sensor or a Sinden lightgun's).
+//! The frames are captured on the Linux side: the launcher opens the camera through V4L2 and
+//! sends each frame to the payload ([`wal_protocol::Message::Camera`]), which arrives here at
+//! [`on_frame`] and is handed to the game as the reader's samples. Wine's own capture path, an
+//! in-process DirectShow graph, stays as an experiment (`WAL_NAMCOES3_CAMERA_CAPTURE=1`): its
+//! SampleGrabber crashes the graph, which is why the frames come from the launcher instead.
+//!
+//! `WAL_NAMCOES3_CAMERA=0` leaves the game on Wine's (empty) Media Foundation. The camera the
+//! launcher captures is the profile's `camera` (`camera.device`: part of its name, or a
+//! `/dev/videoN`); `WAL_NAMCOES3_CAMERA_DEVICE` only picks it for the experimental in-Wine graph
+//! (default there: the first device that is not a Rift sensor or a Sinden lightgun's).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -75,7 +80,16 @@ const MF_MT_INTERLACE_MODE: GUID = GUID::from_u128(0xe2724bb8_e676_4806_b4b2_a8d
 const MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE: GUID = GUID::from_u128(0xc60ac5fe_252a_478f_a0ef_bc8fa5f7cad3);
 const MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP: GUID = GUID::from_u128(0x8ac3587a_4ae7_42d8_99e0_0a6013eef90f);
 const MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME: GUID = GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0);
-const MF_SOURCE_READER_ASYNC_CALLBACK: GUID = GUID::from_u128(0x1e3d628e_8c15_4434_ba26_d5e0f9e6d9e0);
+const MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK: GUID = GUID::from_u128(0x58f0aad8_22bf_4f8a_bb3d_d2c4978c6e2f);
+
+/// A DirectShow-style device interface path, in the shape a USB camera's symbolic link has.
+/// The game carries it as the device's identity; it does not open anything by it.
+const SYMBOLIC_LINK: &str =
+    r"\\?\usb#vid_0c45&pid_6366&mi_00#6&1a2f3b4c&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+
+/// `VT_LPWSTR`, the type the string attributes report.
+const VT_LPWSTR: u32 = 31;
+const MF_SOURCE_READER_ASYNC_CALLBACK: GUID = GUID::from_u128(0x1e3dbeac_bb43_4c35_b507_cd644464c965);
 
 /// The camera's frame rate and size requested from it.
 const WIDTH: u32 = 640;
@@ -136,6 +150,24 @@ static CAPTURE_OK: AtomicBool = AtomicBool::new(false);
 static CAPTURE_WIDTH: AtomicUsize = AtomicUsize::new(0);
 static CAPTURE_HEIGHT: AtomicUsize = AtomicUsize::new(0);
 static START: OnceLock<std::time::Instant> = OnceLock::new();
+
+/// A frame from the launcher's camera (profile `camera`, V4L2 on the Linux side): RGB32, top
+/// row first, kept as the reader's newest sample.
+fn launcher_frame(width: u32, height: u32, data: &[u8]) {
+    if data.is_empty() {
+        return;
+    }
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| log!("camera: frames from the launcher, {width}x{height} RGB32"));
+    let mut frame = FRAME.lock().unwrap();
+    frame.clear();
+    frame.extend_from_slice(data);
+    drop(frame);
+    CAPTURE_WIDTH.store(width as usize, Ordering::Relaxed);
+    CAPTURE_HEIGHT.store(height as usize, Ordering::Relaxed);
+    CAPTURE_OK.store(true, Ordering::Relaxed);
+    FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
+}
 
 /// The camera's pixel size, once open.
 fn size() -> (u32, u32) {
@@ -564,9 +596,20 @@ fn start_delivery(reader: &'static Reader) {
             let time = reader.next_time.load(Ordering::Relaxed);
             reader.next_time.store(time + 10_000_000 / FPS as i64, Ordering::Relaxed);
             let sample = build_sample(time);
+            // `S_OK` promises a sample; with none to give, report the stream's end instead of
+            // handing the game a null it would call through.
+            let (status, flags) = if sample.is_null() {
+                (E_FAIL, 2) // MF_SOURCE_READERF_ENDOFSTREAM
+            } else {
+                (S_OK, 0)
+            };
             let on_read_sample: unsafe extern "system" fn(usize, i32, u32, u32, i64, P) -> HRESULT =
                 unsafe { std::mem::transmute(method(callback as P, 3)) };
-            unsafe { on_read_sample(callback, S_OK, stream, 0, time, sample) };
+            static FIRST_DELIVERY: std::sync::Once = std::sync::Once::new();
+            FIRST_DELIVERY.call_once(|| {
+                log!("camera: first sample delivered to the game ({status:#x}, {flags})")
+            });
+            unsafe { on_read_sample(callback, status, stream, flags, time, sample) };
             if !sample.is_null() {
                 let release_sample: unsafe extern "system" fn(P) -> u32 = unsafe { std::mem::transmute(method(sample, 2)) };
                 unsafe { release_sample(sample) };
@@ -681,15 +724,15 @@ fn activate() -> &'static Activate {
             add_ref_activate as *const () as usize,
             release_activate as *const () as usize,
             attr3 as *const () as usize,             // GetItem
-            attr3 as *const () as usize,             // GetItemType
+            attribute_item_type as *const () as usize, // GetItemType
             attr3 as *const () as usize,             // CompareItem
             attr3 as *const () as usize,             // Compare
             attr3 as *const () as usize,             // GetUINT32
             attr3 as *const () as usize,             // GetUINT64
             attr3 as *const () as usize,             // GetDouble
             attribute_get_guid as *const () as usize, // GetGUID
-            attr3 as *const () as usize,             // GetStringLength
-            attr4 as *const () as usize,             // GetString
+            attribute_string_length as *const () as usize, // GetStringLength
+            attribute_get_string as *const () as usize, // GetString
             attribute_get_name as *const () as usize, // GetAllocatedString
             attr3 as *const () as usize,             // GetBlobSize
             attr4 as *const () as usize,             // GetBlob
@@ -784,14 +827,77 @@ unsafe extern "system" fn attribute_get_guid(_this: P, key: *const GUID, value: 
     MF_E_ATTRIBUTENOTFOUND
 }
 
+/// The strings the NamCam exposes on its activate object. The game reads the friendly name,
+/// and asks for the symbolic link straight after `ActivateObject` (`GetAllocatedString`, slot
+/// 13, with the link's key): with no link it aborts the camera init before it ever creates a
+/// source reader, which is why the boot camera check could never finish on its own.
+///
+/// The link is behind `WAL_NAMCOES3_CAMERA_SYMBOLIC_LINK=1` for now: with it answered the game
+/// finishes its camera init (reader, native media type, frame buffer, no retries) yet never asks
+/// the reader for a frame, so the camera object stays in its initial "waiting" state and the game
+/// dies in its own camera path about 100 s later — with or without the forced boot state. Until
+/// that is understood, the boot check's forced state keeps the cabinet running instead.
+fn attribute_string(key: *const GUID) -> Option<&'static str> {
+    if guid_eq(key, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME) {
+        Some("NamCam")
+    } else if guid_eq(key, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK)
+        && std::env::var("WAL_NAMCOES3_CAMERA_SYMBOLIC_LINK").is_ok_and(|v| v.trim() == "1")
+    {
+        Some(SYMBOLIC_LINK)
+    } else {
+        None
+    }
+}
+
+unsafe extern "system" fn attribute_item_type(_this: P, key: *const GUID, value: *mut u32) -> HRESULT {
+    if value.is_null() {
+        return E_INVALIDARG;
+    }
+    if attribute_string(key).is_none() {
+        return MF_E_ATTRIBUTENOTFOUND;
+    }
+    unsafe { *value = VT_LPWSTR };
+    S_OK
+}
+
+unsafe extern "system" fn attribute_string_length(_this: P, key: *const GUID, value: *mut u32) -> HRESULT {
+    let Some(text) = attribute_string(key) else {
+        return MF_E_ATTRIBUTENOTFOUND;
+    };
+    if !value.is_null() {
+        // characters plus the terminator
+        unsafe { *value = (text.encode_utf16().count() + 1) as u32 };
+    }
+    S_OK
+}
+
+unsafe extern "system" fn attribute_get_string(_this: P, key: *const GUID, value: *mut u16, size: *mut u32) -> HRESULT {
+    let Some(text) = attribute_string(key) else {
+        return MF_E_ATTRIBUTENOTFOUND;
+    };
+    if value.is_null() || size.is_null() || unsafe { *size } == 0 {
+        return E_INVALIDARG;
+    }
+    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+    let capacity = unsafe { *size } as usize;
+    let copied = utf16.len().min(capacity - 1);
+    utf16.truncate(copied);
+    utf16.push(0);
+    unsafe {
+        std::ptr::copy_nonoverlapping(utf16.as_ptr(), value, utf16.len());
+        *size = utf16.len() as u32;
+    }
+    S_OK
+}
+
 unsafe extern "system" fn attribute_get_name(_this: P, key: *const GUID, value: *mut *const u16, length: *mut u32) -> HRESULT {
     if value.is_null() {
         return E_INVALIDARG;
     }
-    if !guid_eq(key, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME) {
+    let Some(text) = attribute_string(key) else {
         return MF_E_ATTRIBUTENOTFOUND;
-    }
-    let name: Vec<u16> = "NamCam\0".encode_utf16().collect();
+    };
+    let name: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let size = name.len() * 2;
     let memory = unsafe { CoTaskMemAlloc(size) } as *mut u16;
     if memory.is_null() {
@@ -1067,6 +1173,7 @@ unsafe extern "system" fn reader_get_native_media_type(_this: P, _index: u32, ty
     if mt.is_null() {
         return E_INVALIDARG;
     }
+    log!("camera: the game asked for native media type (stream {_index:#x}, type {type_index})");
     if type_index > 0 {
         return MF_E_NO_MORE_TYPES;
     }
@@ -1109,6 +1216,8 @@ fn fourcc(guid: &GUID) -> String {
 }
 
 unsafe extern "system" fn reader_read_sample(_this: P, index: u32, _flags: u32, stream: *mut u32, stream_flags: *mut u32, timestamp: *mut i64, sample: *mut P) -> HRESULT {
+    static FIRST_REQUEST: std::sync::Once = std::sync::Once::new();
+    FIRST_REQUEST.call_once(|| log!("camera: the game asked for a frame (stream {index})"));
     let Some(reader) = reader() else { return E_FAIL };
     let callback = reader.callback.load(Ordering::Relaxed);
     if callback != 0 {
@@ -1192,13 +1301,31 @@ unsafe extern "system" fn create_reader(source: P, attributes: P, out: *mut P) -
     }
     let Some(reader) = reader() else { return E_FAIL };
     if !attributes.is_null() {
+        // IMFAttributes::GetUnknown, for MF_SOURCE_READER_ASYNC_CALLBACK
+        // ({1e3dbeac-bb43-4c35-b507-cd644464c965}: the constant the game itself carries at
+        // 0x00a1125c, set with SetUnknown on its reader attributes)
         let get_unknown: unsafe extern "system" fn(P, *const GUID, *const GUID, *mut P) -> HRESULT =
             unsafe { std::mem::transmute(method(attributes, 17)) };
         let mut callback: P = std::ptr::null_mut();
-        let iid_callback = GUID::from_u128(0xdeec8d99_fa1d_4d82_84c2_2c89ecadb4eb);
-        if unsafe { get_unknown(attributes, &MF_SOURCE_READER_ASYNC_CALLBACK, &iid_callback, &mut callback) } >= 0 && !callback.is_null() {
+        // IUnknown first: an attribute that exists always answers it, while a store that only
+        // compares interface ids for the object's own interfaces can refuse the callback's.
+        // COM gives the interface pointers one vtable, so slot 4 is `OnReadSample` either way.
+        let iids = [
+            GUID::from_u128(0x00000000_0000_0000_c000_000000000046), // IID_IUnknown
+            GUID::from_u128(0xdeec8d99_fa1d_4d82_84c2_2c89ecadb4eb), // IID_IMFSourceReaderCallback
+        ];
+        let mut hr = E_FAIL;
+        for iid in iids {
+            hr = unsafe { get_unknown(attributes, &MF_SOURCE_READER_ASYNC_CALLBACK, &iid, &mut callback) };
+            if hr >= 0 && !callback.is_null() {
+                break;
+            }
+        }
+        if hr >= 0 && !callback.is_null() {
             reader.callback.store(callback as usize, Ordering::Relaxed);
             log!("camera: source reader with the game's async callback");
+        } else {
+            log!("camera: the reader attributes carry no async callback ({hr:#010x})");
         }
     }
     if reader.callback.load(Ordering::Relaxed) == 0 {
@@ -1213,8 +1340,14 @@ unsafe extern "system" fn create_reader(source: P, attributes: P, out: *mut P) -
 }
 
 /// Installs the NamCam: the Media Foundation imports and the DirectShow capture.
+/// Whether the NamCam is supplied at all: `WAL_NAMCOES3_CAMERA=0` leaves the game on Wine's
+/// (empty) Media Foundation, and the boot camera check then needs its forced state.
+pub fn enabled() -> bool {
+    std::env::var("WAL_NAMCOES3_CAMERA").map_or(true, |v| v.trim() != "0")
+}
+
 pub fn install() {
-    if std::env::var("WAL_NAMCOES3_CAMERA").is_ok_and(|v| v.trim() == "0") {
+    if !enabled() {
         log!("camera: off (WAL_NAMCOES3_CAMERA=0)");
         return;
     }
@@ -1226,12 +1359,14 @@ pub fn install() {
         Some(_) => log!("camera: source reader import hooked"),
         None => log!("camera: MFCreateSourceReaderFromMediaSource is not imported"),
     }
+    // The frames come from the launcher's Linux-side capture (V4L2, `Message::Camera`).
+    wal_payload_common::set_camera_sink(launcher_frame);
+    log!("camera: the NamCam takes the launcher's camera frames");
     // Wine's DirectShow cannot be handed a live capture graph safely yet: the sample grabber
     // crashes on AddFilter and quartz crashes while negotiating. Opt in with
-    // WAL_NAMCOES3_CAMERA_CAPTURE=1 to work on it; the game itself only needs the device.
+    // WAL_NAMCOES3_CAMERA_CAPTURE=1 to work on the in-Wine path; the launcher's frames are the
+    // default.
     if std::env::var("WAL_NAMCOES3_CAMERA_CAPTURE").is_ok_and(|v| v.trim() == "1") {
         std::thread::spawn(start_capture);
-    } else {
-        log!("camera: capture off (WAL_NAMCOES3_CAMERA_CAPTURE=1 to open the camera)");
     }
 }

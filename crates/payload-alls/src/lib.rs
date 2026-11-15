@@ -128,6 +128,20 @@ static mut MODULE: HINSTANCE = std::ptr::null_mut();
 /// The game server's own URL when a standalone server answers instead of this payload
 /// (`wal-idacd --api`): none here, the payload is the game server and the game's API base is the
 /// cabinet's router, which the payload's server takes over.
+/// The store name the games show with the players (ALL.Net's place name, Initial D THE ARCADE's
+/// `store_name`): `WAL_ALLS_STORE_NAME`, else the payload's own name. What the card and the
+/// rankings display comes from here.
+pub(crate) fn store_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::var("WAL_ALLS_STORE_NAME")
+            .ok()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "WindowsArcadeLoader".to_string())
+    })
+}
+
 pub(crate) fn api_base() -> Option<String> {
     None
 }

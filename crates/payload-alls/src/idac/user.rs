@@ -8,7 +8,7 @@ use crate::Json;
 
 use super::records::{self, Trial};
 use super::store::{self, arr, fields, merge, obj, pick, upsert, val};
-use super::{Ctx, STORE_NAME, now, ok};
+use super::{Ctx, now, ok, store_name};
 
 /// The profile's numbers after the user id and name (ARTEMiS's `idac_profile` defaults).
 const PROFILE_HEAD: [(&str, i64); 4] = [("total_play", 0), ("daily_play", 0), ("day_play", 0), ("mileage", 0)];
@@ -162,7 +162,7 @@ fn user_base_data(ctx: &Ctx, doc: &Json) -> Json {
         b.set(k, val(p, k, d));
     }
     b.set("create_dt", val(p, "create_date", now()));
-    b.set("store_name", STORE_NAME);
+    b.set("store_name", store_name());
     b.set("mode_rank_data", mode_rank_data(doc));
     b.set("have_car_cnt", doc.a("cars").len());
     for (k, d) in PROFILE_MONEY {

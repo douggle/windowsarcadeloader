@@ -7,7 +7,7 @@
 use crate::Json;
 
 use super::store::{self, val};
-use super::{Ctx, STORE_NAME, ok};
+use super::{Ctx, ok, store_name};
 
 /// One saved time (a player's best on a course with a car).
 pub(super) struct Trial {
@@ -142,7 +142,7 @@ pub(super) fn ranking_data(ctx: &Ctx) -> Json {
                 .with("rank", i + 1)
                 .with("username", val(&profile, "username", ""))
                 .with("value", val(r, "goal_time", 0i64))
-                .with("store", STORE_NAME)
+                .with("store", store_name())
                 .with("country", val(&profile, "country", 0i64))
                 .with("style_car_id", val(r, "style_car_id", 0i64))
                 .with("play_dt", val(r, "play_dt", 0i64));
@@ -240,7 +240,7 @@ fn rival(players: &[(u64, Json)], trials: &[Trial], who: Option<u64>, grade: i64
         .with("auraColor", val(&profile, "aura_color_id", 0i64))
         .with("auraLine", val(&profile, "aura_line_id", 0i64))
         .with("roundRanking", 0u32)
-        .with("storeName", STORE_NAME);
+        .with("storeName", store_name());
     for (k, name) in AVATAR {
         out.set(name, val(&avatar, k, 0i64));
     }

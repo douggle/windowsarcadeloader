@@ -72,6 +72,21 @@ mod netenv {
     }
 }
 
+/// The store name the games show with the players (`store_name` in the answers, ALL.Net's place
+/// name): `WAL_ALLS_STORE_NAME`, else the payload's name. This is what a card's screen and the
+/// rankings display, and it comes from here rather than from the cabinet whenever the cabinets
+/// take their cards from this server.
+pub(crate) fn store_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::var("WAL_ALLS_STORE_NAME")
+            .ok()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "WindowsArcadeLoader".to_string())
+    })
+}
+
 /// The game's API base, the URL its later requests go to (`wal-idacd --api`): this server, when
 /// the cabinets must use it for the cards too (else they use their router's, their own payload).
 static API: Mutex<Option<String>> = Mutex::new(None);
