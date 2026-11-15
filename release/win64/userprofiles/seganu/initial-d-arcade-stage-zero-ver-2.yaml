@@ -9,7 +9,7 @@ env:
   # The cabinet's monitor runs at 60 Hz and Zero's speed follows its frame rate: this desktop's
   # 144 Hz panel ran it 2.4x too fast. DXVK's own limiters had no effect on it, so the payload
   # paces the game's Direct3D 11 presents (= the arcade's 60).
-  WAL_D3D11_MAX_FPS: "60"
+  WAL_D3D11_MAX_FPS: "59.94"
   # the start switch answered while the game's own configuration never loads (the userdb's
   # handshake is refused: "bad magic"), so its pre-config dialog (the wheel's centring) can be
   # confirmed
