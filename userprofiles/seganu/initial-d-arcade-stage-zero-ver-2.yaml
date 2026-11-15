@@ -1,0 +1,12 @@
+# Initial D ARCADE STAGE Zero Ver.2 on this cabinet: the store name the top ten shows.
+#
+# `WAL_ALLS_STORE_NAME` is the payload's store name (ALL.Net's place name; the payload's own is
+# WindowsArcadeLoader). Zero's cards are local, so this cabinet's payload is what the game's
+# leaderboards read it from.
+
+env:
+  WAL_ALLS_STORE_NAME: Dougs Spot
+  # the start switch answered while the game's own configuration never loads (the userdb's
+  # handshake is refused: "bad magic"), so its pre-config dialog (the wheel's centring) can be
+  # confirmed
+  WAL_ALLS_IDZ_HOLD_START: "0"

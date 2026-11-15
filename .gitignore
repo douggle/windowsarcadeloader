@@ -3,7 +3,8 @@
 /wine-runners
 /wine-prefix
 /dist
-/userprofiles
+# userprofiles/ is tracked: the cabinets' layers (store names, DIPs, hosts, cameras) and the
+# wheel calibrations are this repository's configuration, not machine state
 __pycache__/
 /launcher.yaml
 /tools/regression/results

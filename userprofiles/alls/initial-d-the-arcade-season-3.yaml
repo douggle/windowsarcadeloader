@@ -1,0 +1,16 @@
+# User overrides for initial-d-the-arcade-season-3
+
+# Temporary: the auto-card presents a card Season 3 rejects (ERROR 6504 "Illegal
+# Card Found"). Disable the auto-scan so you can start a GUEST Time Attack for the
+# comparison. Touch a card manually with gamepad 'a' if needed; delete this env
+# block to restore the auto-card.
+env:
+  WAL_ALLS_AUTO_CARD: "0"
+
+input:
+  # Share (Back) + Options (Start) on the G29 are coin + start in the game (name entry):
+  # quit with Share + both paddles instead (Esc still quits)
+  exit_combo: [back, l1, r1]
+  # Cross on the G29 (gamepad a): touch the Aime card (keyboard: F4)
+  gamepad:
+    a: card

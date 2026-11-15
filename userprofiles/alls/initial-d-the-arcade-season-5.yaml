@@ -1,0 +1,47 @@
+# User overrides for initial-d-the-arcade-season-5
+#
+# The system profile comes from upstream's Season 5 support (SDGT 3.10): it makes the three
+# race-setting check values the constants IndRun expects (the flag tests at 0x6e23af / 0x6e241d)
+# and removes IndRun's date limit, instead of stubbing the anti-tamper verdict routine. That
+# supersedes the verdict-stub WAL_PATCHES this file used to carry, so WAL_PATCHES is not
+# overridden here: overriding it would undo the fix. See IDAC_S5_TIMEATTACK_FINDINGS.md.
+
+env:
+  # the store name the card and the rankings show (ALL.Net's place name: the payload's
+  # WAL_ALLS_STORE_NAME, WindowsArcadeLoader by default)
+  WAL_ALLS_STORE_NAME: Dougs Spot
+  # INSTRUMENTATION: un-stub IndRun's debug logger (IndRun.dll+0x1df0) so its RaceSetting /
+  # "Checkpoint N passed (time/sectiontime)" / Standing / progress messages reach wal-alls.log.
+  WAL_ALLS_INDLOG: "0x1df0"
+  # Log IndRun's race state (+0x668) when it changes (1 -> 3 -> 4 -> 6 expected).
+  WAL_ALLS_INDRUN_STATE: "1"
+  # Sample the race object's finish decision every 20 ms: +0x668 state, +0x53c finished flag,
+  # +0xacc end type, +0x1028 "player actor missing" grace counter (trips at 180).
+  WAL_ALLS_INDRUN_FAST: "1"
+  # Start the race clock full on the green light. A Story race reaches the lights with +0x538
+  # (the remaining race time) already spent - seen at -1 - so the timer finishes it seconds in.
+  # The elapsed-time stamps are already correct at that point, so the payload only refunds
+  # +0x538 to the budget seeded for the race; rewriting the stamps makes GetRaceTime negative
+  # and the game ends the race itself.
+  WAL_ALLS_INDRUN_RESET: "1"
+  # Ignore RetireRace(1) for the whole race while it still has time on the clock: the game stores
+  # -1 into the remaining race time and the clock updater turns that into an immediate finish. It
+  # does that seconds after the lights in Story and about a minute into a Time Attack, so the old
+  # 45 s window let the Time Attack one through (the race ended with 63 s still on the clock).
+  # Type 2/3 cancels, calls outside the racing state and cancels once the clock is spent still go
+  # to the original, so the normal end and quitting work.
+  WAL_ALLS_INDRUN_RETIRE: "1"
+  # Log every packet the game publishes into IndRun (Recieve): type, id, leading bytes.
+  WAL_ALLS_INDRUN_RECV: "1"
+  # Log the callbacks the game registers on IndRun's race listener (which Bind* exports run).
+  WAL_ALLS_INDRUN_BIND: "1"
+  # Log the game's own ExpansionMode content lookups (key + container count).
+  WAL_ALLS_EXPMODE: "1"
+
+input:
+  # Share (Back) + Options (Start) on the G29 are coin + start in the game (name entry):
+  # quit with Share + both paddles instead (Esc still quits)
+  exit_combo: [back, l1, r1]
+  # Cross on the G29 (gamepad a): touch the Aime card (keyboard: F4)
+  gamepad:
+    a: card

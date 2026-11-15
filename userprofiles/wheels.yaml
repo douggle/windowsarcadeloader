@@ -1,0 +1,38 @@
+# Wheel calibrations (launcher GUI), by device name: read as gamepads
+# Logitech G29 (PS3 mode, kernel driver hid-logitech-new, /dev/input/event12), measured with an
+# SDL capture: wheel axis 0, clutch 1, gas 2, brake 3 (pedals released at 32767, pressed toward
+# -32768); Cross 0, Square 1, Circle 2, Triangle 3, right paddle 4, left paddle 5, Share 8,
+# Options 9, D-pad hat 0. R3 10 / L3 11 not measured (the G29's usual numbering).
+Logitech G29 Driving Force Racing Wheel:
+  steering:
+    axis: 0
+    left: -32768
+    center: 0
+    right: 32767
+  gas:
+    axis: 2
+    rest: 32767
+    full: -32768
+  brake:
+    axis: 3
+    rest: 32767
+    full: -32768
+  clutch:
+    axis: 1
+    rest: 32767
+    full: -32768
+  buttons:
+    r1: button4
+    l1: button5
+    a: button0
+    x: button1
+    b: button2
+    y: button3
+    back: button8
+    start: button9
+    r3: button10
+    l3: button11
+    dpup: hat0up
+    dpdown: hat0down
+    dpleft: hat0left
+    dpright: hat0right
