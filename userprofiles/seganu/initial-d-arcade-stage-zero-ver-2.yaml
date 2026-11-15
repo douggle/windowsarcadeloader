@@ -6,7 +6,21 @@
 
 env:
   WAL_ALLS_STORE_NAME: Dougs Spot
+  # The cabinet's monitor runs at 60 Hz and Zero's speed follows its frame rate: this desktop's
+  # 144 Hz panel ran it 2.4x too fast. DXVK's own limiters had no effect on it, so the payload
+  # paces the game's Direct3D 11 presents (= the arcade's 60).
+  WAL_D3D11_MAX_FPS: "60"
   # the start switch answered while the game's own configuration never loads (the userdb's
   # handshake is refused: "bad magic"), so its pre-config dialog (the wheel's centring) can be
   # confirmed
   WAL_ALLS_IDZ_HOLD_START: "0"
+
+# gamescope's 60 Hz screen (-r 60) was tried for the speed too: the game dies at its boot inside
+# gamescope ("X Error of failed request: BadWindow (X_UnmapWindow)"), with or without -f, so it
+# stays off here and `WAL_D3D11_MAX_FPS` above paces the frames instead (the block is the
+# launcher's; -w/-h and -S are its own).
+gamescope:
+  enabled: false
+  width: 1920
+  height: 1080
+  args: [-S, stretch, -r, "60"]

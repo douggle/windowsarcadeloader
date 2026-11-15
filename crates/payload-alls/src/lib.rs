@@ -200,6 +200,9 @@ fn start() {
             // never reach the game
             wal_payload_common::input_filter::init(exe, |_| false);
             wal_payload_common::patches::apply();
+            // `WAL_D3D11_MAX_FPS`: a game whose speed follows its frame rate (Zero Ver.2 on a
+            // 144 Hz display) paced at the arcade's
+            wal_payload_common::fps_d3d11::init();
             if std::env::var("WAL_ALLS_BOARD").is_ok_and(|v| v.trim() == "hotd") {
                 // COM1: the gun sensor board; COM22 the LED controller, absent
                 #[cfg(target_arch = "x86_64")]

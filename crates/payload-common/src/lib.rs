@@ -29,6 +29,8 @@ pub(crate) mod border;
 #[cfg(windows)]
 mod border_d3d11;
 #[cfg(windows)]
+pub mod fps_d3d11;
+#[cfg(windows)]
 mod border_d3d8;
 #[cfg(windows)]
 pub mod crosshair;

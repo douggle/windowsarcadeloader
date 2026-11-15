@@ -122,7 +122,11 @@ pub(crate) fn udp_echo_origin(port: u16) -> Option<u16> {
 /// to send as `text/plain; charset=utf-8`) and `/idz/error` (empty).
 pub(crate) fn news(path: &str) -> Option<String> {
     if path.starts_with("/idz/news/") {
-        Some("1979/01/01 00:00:00 2099/12/31 23:59:59 Welcome to Initial D Arcade Stage Zero on WindowsArcadeLoader!\r\n".to_string())
+        // the store's name in it (`WAL_ALLS_STORE_NAME`), as the top ten's rows
+        Some(format!(
+            "1979/01/01 00:00:00 2099/12/31 23:59:59 Welcome to Initial D Arcade Stage Zero on {}!\r\n",
+            crate::store_name()
+        ))
     } else if path.starts_with("/idz/error") {
         Some(String::new())
     } else {
